@@ -1,5 +1,14 @@
 # OpenMusic handoff
 
+## 2026-11-07 — Artist cards
+
+- Artist names open a minimal dialog from tracks, album cards/headers, quick search, the bottom player and fullscreen. Title/play and artist actions are separate buttons. The existing dark palette and lavender accent are reused.
+- Cards show available albums and tracks. Albums are grouped from the artist's actual tracks rather than the mixed editorial playlists. Opening an album shows only its own tracks; Play and individual tracks use the displayed artist/album as the queue.
+- Nested dialogs have Back navigation that restores the previous card or playlist, scroll and focus. Fullscreen is recreated on return so its artwork wave and layout observers remain active. Escape and Close return focus to the original entry point.
+- YouTube artists use the existing search endpoint/cache with pagination, cancellation and retry. Matching is by normalized artist name (including the `- Topic` channel suffix), excluding unrelated search results. The current backend provides no album metadata for these tracks, so cards explicitly show that album information is unavailable instead of inventing releases. This is not a complete external discography.
+- Added `dist/artists.js`, `dist/artists.css`, catalog unit tests and a browser regression script. `npm run check`, `npm test` (21 tests), and `git diff --check` pass. Browser tests cover 1440×900 and 320×568, artist/album/back navigation, playback/pause and queue wrapping, player/fullscreen entry points, keyboard focus/Escape, quick search, pagination, unrelated-artist filtering and service failure/retry. No JavaScript errors. Online responses were mocked.
+- Browser verification: with a local static server running, `python tests/artists.browser.py http://127.0.0.1:4173` (requires Python Playwright and Chromium). An optional second argument saves desktop/mobile screenshots. Preview images are in the current Codex visualization directory as `artist-desktop.png` and `artist-mobile.png`.
+
 ## 2026-11-07 — Connected search surface and wider mobile layout
 
 - After Enter, the results meet the input edge with no gap. Both parts share a background and outer border, with a subtle divider and rounded outer corners. The input stays in place.
