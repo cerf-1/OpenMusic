@@ -10,12 +10,71 @@ import sys
 from playwright.sync_api import expect, sync_playwright
 
 
+def verify_player_geometry(page):
+    """Clickable metadata must occupy exactly the original player's footprint."""
+    measure = """() => {
+        const rect = element => {
+            const box = element.getBoundingClientRect();
+            return {x: box.x, y: box.y, width: box.width, height: box.height};
+        };
+        const text = selector => {
+            const range = document.createRange();
+            range.selectNodeContents(document.querySelector(selector));
+            const box = range.getBoundingClientRect();
+            return {x: box.x, y: box.y};
+        };
+        return {
+            title: text('#player-title'), artist: text('#player-artist'),
+            info: rect(document.querySelector('.now-playing-info')),
+            like: rect(document.querySelector('.player-like')),
+            artwork: rect(document.querySelector('.mini-art-button')),
+            player: rect(document.querySelector('.player')),
+            transport: rect(document.querySelector('.transport')),
+            timeline: rect(document.querySelector('.timeline'))
+        };
+    }"""
+    for width, height in [(3424, 1264), (1440, 900), (1024, 768), (768, 1024), (390, 844), (320, 568)]:
+        page.set_viewport_size({'width': width, 'height': height})
+        for title, artist, album in [('Sex, Drugs, Etc.', 'Beach Weather', ''), ('Weightless', 'Sora', 'Afterglow'), ('A long song title that needs to truncate inside the player', 'An artist with a longer name', '')]:
+            original = page.locator('.now-playing-info').evaluate('(el) => el.outerHTML')
+            page.evaluate("""({title, artist, album}) => {
+                document.querySelector('#player-title').textContent = title;
+                document.querySelector('#player-artist').textContent = artist;
+                document.querySelector('#player-album').textContent = album ? ` · ${album}` : '';
+            }""", {'title': title, 'artist': artist, 'album': album})
+            current = page.evaluate(measure)
+            page.evaluate("""({title, artist, album}) => {
+                const old = document.createElement('button');
+                old.className = 'now-playing-info';
+                const heading = document.createElement('strong');
+                heading.id = 'player-title'; heading.textContent = title;
+                const byline = document.createElement('span');
+                byline.id = 'player-artist'; byline.textContent = artist + (album ? ` · ${album}` : '');
+                old.append(heading, byline);
+                document.querySelector('.now-playing-info').replaceWith(old);
+                document.querySelector('link[href*="artists.css"]').disabled = true;
+            }""", {'title': title, 'artist': artist, 'album': album})
+            baseline = page.evaluate(measure)
+            page.evaluate("""html => {
+                document.querySelector('.now-playing-info').outerHTML = html;
+                document.querySelector('link[href*="artists.css"]').disabled = false;
+            }""", original)
+            for element, values in baseline.items():
+                for axis, value in values.items():
+                    assert abs(current[element][axis] - value) <= 0.1, (width, title, element, axis, current[element][axis], value)
+    page.set_viewport_size({'width': 1440, 'height': 900})
+
+
 def verify(page, url, screenshots=None):
     errors = []
     page.on('pageerror', lambda error: errors.append(str(error)))
     for pattern in ['https://fonts.googleapis.com/**', 'https://fonts.gstatic.com/**', 'https://i.ytimg.com/**']:
         page.route(pattern, lambda route: route.abort())
     page.goto(url, wait_until='domcontentloaded')
+    verify_player_geometry(page)
+    page.locator('.mini-art-button').click()
+    verify_player_geometry(page)
+    page.keyboard.press('Escape')
     page.locator('#player-artist').click()
     expect(page.locator('#artist-title')).to_have_text('Sora')
     assert page.locator('.artist-album').count() == 1
@@ -109,6 +168,6 @@ if __name__ == '__main__':
         browser = playwright.chromium.launch(headless=True)
         try:
             verify(browser.new_page(viewport={'width': 1440, 'height': 900}), sys.argv[1] if len(sys.argv) > 1 else 'http://127.0.0.1:4173', screenshots)
-            print('PASS: artist/album navigation, playback, mobile, keyboard, search, pagination and retry; no JavaScript errors.')
+            print('PASS: original player geometry at six viewport sizes in normal/fullscreen mode; artist/album navigation, playback, mobile, keyboard, search, pagination and retry; no JavaScript errors.')
         finally:
             browser.close()

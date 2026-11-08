@@ -1,5 +1,11 @@
 # OpenMusic handoff
 
+## 2026-11-08 — Preserve player metadata alignment
+
+- Removed the new title button's default browser padding. Its 6 px side padding had shifted the title right and widened the metadata block, pushing the Like button right as well.
+- Preserved the leading space before the album separator inside the new flex byline, restoring the original metadata width for demo tracks too. Updated the artist stylesheet cache version.
+- Added a browser regression check against the original player markup. It compares text positions and metadata/Like/artwork/player/transport/timeline geometry with three title/byline lengths at 3424×1264, 1440×900, 1024×768, 768×1024, 390×844 and 320×568, in both normal and fullscreen mode. Clickable artists remain available.
+
 ## 2026-11-07 — Artist cards
 
 - Artist names open a minimal dialog from tracks, album cards/headers, quick search, the bottom player and fullscreen. Title/play and artist actions are separate buttons. The existing dark palette and lavender accent are reused.
