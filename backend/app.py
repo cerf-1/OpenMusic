@@ -21,6 +21,7 @@ from accounts import router as accounts_router
 from pydantic import BaseModel, ConfigDict, model_validator, Field
 from resolver import resolve, search, ResolveError
 from artists import get_artist
+from lyrics import get_timed_lyrics
 from recommendations import ALBUM_ID, LIMIT, get_discovery, get_recommendations
 from audio_relay import register_audio, relay_audio
 
@@ -88,11 +89,14 @@ async def invalid_request(request: Request, exc: RequestValidationError):
     return error('INVALID_REQUEST', 'Invalid request.', 422)
 
 
-def worker(conn, query, video_id, page=None, artist_request=None, recommendation_request=None, discovery_request=None):
+def worker(conn, query, video_id, page=None, artist_request=None, recommendation_request=None,
+           discovery_request=None, lyrics_video_id=None):
     if os.name == 'posix':
         os.setsid()
     try:
-        if discovery_request is not None:
+        if lyrics_video_id is not None:
+            result = get_timed_lyrics(lyrics_video_id)
+        elif discovery_request is not None:
             result = get_discovery(**discovery_request)
         elif recommendation_request is not None:
             result = get_recommendations(**recommendation_request)
@@ -115,11 +119,11 @@ def worker(conn, query, video_id, page=None, artist_request=None, recommendation
 
 
 def run_resolve(query, video_id, timeout=30, page=None, artist_request=None, recommendation_request=None,
-                discovery_request=None):
+                discovery_request=None, lyrics_video_id=None):
     ctx = multiprocessing.get_context('spawn')
     parent, child = ctx.Pipe(duplex=False)
     process = ctx.Process(target=worker, args=(child, query, video_id, page, artist_request,
-                                              recommendation_request, discovery_request))
+                                              recommendation_request, discovery_request, lyrics_video_id))
     start = time.monotonic()
     try:
         process.start()
@@ -181,9 +185,13 @@ async def search_endpoint(body: SearchRequest):
     return error(code, message, 504 if code == 'RESOLVE_TIMEOUT' else 502)
 
 
-class RecommendationRequest(BaseModel):
+class VideoRequest(BaseModel):
     model_config = ConfigDict(extra='forbid', strict=True, str_strip_whitespace=True)
     video_id: str = Field(pattern=r'^[A-Za-z0-9_-]{11}$')
+
+
+class RecommendationRequest(VideoRequest):
+    pass
 
 
 recommendation_slots = asyncio.Semaphore(2)
@@ -202,6 +210,24 @@ async def recommendations_endpoint(body: RecommendationRequest):
     finally:
         recommendation_slots.release()
     return JSONResponse(result if kind == 'ok' else {'items': []}, headers={'Cache-Control': 'no-store'})
+
+
+lyrics_slots = asyncio.Semaphore(2)
+
+
+@app.post('/api/v1/lyrics')
+async def lyrics_endpoint(body: VideoRequest):
+    try:
+        await asyncio.wait_for(lyrics_slots.acquire(), timeout=2)
+    except TimeoutError:
+        return error('LYRICS_UNAVAILABLE', 'Could not load lyrics.', 503)
+    try:
+        kind, result = await asyncio.to_thread(run_resolve, None, None, timeout=9, lyrics_video_id=body.video_id)
+    finally:
+        lyrics_slots.release()
+    if kind == 'ok':
+        return JSONResponse(result, headers={'Cache-Control': 'no-store'})
+    return error('LYRICS_UNAVAILABLE', 'Could not load lyrics.', 504 if result[0] == 'RESOLVE_TIMEOUT' else 502)
 
 
 class ArtistRequest(BaseModel):

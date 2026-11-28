@@ -3,7 +3,7 @@ import { API_BASE } from './config.js';
 import { FavoritesClient, favoriteIdentity, favoriteMetadata } from './favorites.js?v=2';
 import { createArtworkWave } from './artwork-wave.js?v=8';
 import { AudioEngine, searchTracks, recommendTracks, discoverMusic } from './stream.js?v=12';
-import { createFullscreenLayout } from './fullscreen.js?v=10';
+import { createFullscreenLayout } from './fullscreen.js?v=11';
 import { createPlayerMaterial } from './liquid-glass.js?v=3';
 
 let coverWave = null;
@@ -488,7 +488,14 @@ async function togglePlay() {
   }
   updatePlayback();if(state.playing!==wasPlaying)playerMaterial.ripple(state.playing);
 }
-function seek(seconds) {if(!tracks[state.current]?.duration)return;state.position=Math.max(0,Math.min(seconds,tracks[state.current].duration-.05));engine.seek(state.position);updatePosition();}
+function seek(seconds) {
+  const duration = tracks[state.current]?.duration;
+  if (!duration) return;
+  state.position = Math.max(0, Math.min(seconds, duration - .05));
+  engine.seek(state.position);
+  fullscreenLayout?.karaoke.seek(state.position);
+  updatePosition();
+}
 function nextTrack(direction=1) {
   if(direction<0&&state.position>3){seek(0);return;}
   let position=state.queuePosition+direction;
@@ -539,18 +546,46 @@ function syncFullscreen() {
   artistByline.title=artistByline.textContent;
   root.querySelector('#full-context').textContent=t.album || 'YouTube';
   root.querySelector('.fullscreen-menu').dataset.id=String(state.current);
-
+  fullscreenLayout?.karaoke.sync(t.video_id, state.playing);
 }
 function renderFullscreen() {
   if(state.current===null)return;
   if(state.overlay?.type==='fullscreen'){closeOverlay();return;}
   showOverlay(`<section class="fullscreen-player listening-room" role="dialog" aria-labelledby="full-title">
     <img class="fullscreen-bg" data-full-art alt="" />
-    <header class="fullscreen-header"><button class="icon-button fullscreen-back" data-action="close-overlay" aria-label="Back" title="Back">${icon('down')}</button><div class="fullscreen-context"><span>NOW PLAYING</span><strong id="full-context"></strong></div><button class="icon-button fullscreen-menu" data-action="track-menu" aria-label="Current track options">${icon('dots')}</button></header>
-    <div class="listening-layout"><div class="listening-art-stage"><canvas class="cover-wave" aria-hidden="true"></canvas><img class="listening-art" data-full-art alt="Current track artwork" /></div>
-    <div class="listening-details"><div class="listening-track-copy"><h2 id="full-title"></h2><p id="full-artist" class="artist-byline"></p></div></div><div class="listening-controls"></div><div class="listening-actions"></div></div>
+    <header class="fullscreen-header">
+      <button class="icon-button fullscreen-back" data-action="close-overlay" aria-label="Back" title="Back">${icon('down')}</button>
+      <div class="fullscreen-context"><span>NOW PLAYING</span><strong id="full-context"></strong></div>
+      <button class="karaoke-toggle" type="button" role="switch" aria-label="Karaoke" aria-checked="false" aria-controls="karaoke-panel">
+        <span class="karaoke-cover-label" aria-hidden="true">Cover</span>
+        <span class="karaoke-switch-track" aria-hidden="true"></span>
+        <span class="karaoke-text-label" aria-hidden="true">Text</span>
+      </button>
+      <button class="icon-button fullscreen-menu" data-action="track-menu" aria-label="Current track options">${icon('dots')}</button>
+    </header>
+    <div class="listening-layout">
+      <div class="listening-stage">
+        <div class="listening-art-stage">
+          <canvas class="cover-wave" aria-hidden="true"></canvas>
+          <img class="listening-art" data-full-art alt="Current track artwork" />
+        </div>
+        <section class="karaoke-panel" id="karaoke-panel" aria-label="Synced lyrics" inert>
+          <div class="karaoke-viewport"><div class="karaoke-reel"></div></div>
+          <div class="karaoke-feedback">
+            <p class="karaoke-status" role="status"></p>
+            <button class="karaoke-retry" type="button" hidden>Try again</button>
+          </div>
+          <p class="karaoke-source"></p>
+        </section>
+      </div>
+      <div class="listening-details"><div class="listening-track-copy"><h2 id="full-title"></h2><p id="full-artist" class="artist-byline"></p></div></div>
+      <div class="listening-controls"></div><div class="listening-actions"></div>
+    </div>
   </section>`,{type:'fullscreen'});
-  fullscreenLayout=createFullscreenLayout(document.querySelector('.listening-room'),document.querySelector('.player'));
+  fullscreenLayout = createFullscreenLayout(
+    document.querySelector('.listening-room'), document.querySelector('.player'),
+    () => state.playing ? engine.getCurrentTime() : state.position,
+  );
   updatePlayback();
   coverWave=createArtworkWave(document.querySelector('.cover-wave'),()=>({playing:state.playing,analyser:engine.getAnalyser(),track:state.current,volume:state.volume}));
 }

@@ -18,11 +18,10 @@ await page.route('**/api/v1/**',route=>{
 });
 const metrics=()=>page.evaluate(()=>Object.fromEntries(['.main-play','.transport [data-action="previous"]','.shuffle-button'].map(sel=>{const el=document.querySelector(sel),s=getComputedStyle(el);return [sel,[s.width,s.height,s.color,s.backgroundColor,el.querySelector('svg').getBoundingClientRect().width]];})));
 await page.goto(process.env.UI_TEST_ORIGIN || 'http://127.0.0.1:4173');
-await page.locator('.nav-item[data-view=search]').click();
-await page.locator('#search-input').fill('First song');
-await page.locator('#resolve-form [type=submit]').click();
+await page.locator('#quick-search-input').fill('First song');
+await page.locator('#quick-search-input').press('Enter');
 const recommendations=page.waitForResponse('**/api/v1/recommendations');
-await page.locator('#search-results .track-text').click();
+await page.locator('#quick-search-results .quick-search-play').click();
 await recommendations;
 await page.locator('.mini-art-button').click();
 await page.locator('.listening-room').waitFor();
@@ -40,7 +39,7 @@ for(const [width,height] of [[390,844],[320,568],[430,932],[720,540]]){
  });
  assert(!geometry.overflow);
  assert(geometry.like.x>geometry.details.x);
- assert(geometry.wave.bottom<=geometry.details.y+1);
+ assert(geometry.wave.bottom<=geometry.details.y+1,JSON.stringify(geometry));
  assert(geometry.details.bottom<=geometry.timeline.y);
  assert(geometry.timeline.bottom<=geometry.transport.y);
  assert(geometry.actions.bottom<=height,JSON.stringify(geometry));
