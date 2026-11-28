@@ -191,15 +191,17 @@ html:has(> body.has-fullscreen){scrollbar-gutter:stable}
  .listening-room .fullscreen-menu{display:inline-flex}
  .fullscreen-menu svg{transform:rotate(90deg)}
  .listening-layout{--cover-size:min(300px,calc((100vw - 56px)/1.36),max(100px,calc((100svh - 390px)/1.36)));height:calc(100% - 64px - env(safe-area-inset-top));min-height:470px;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(calc(var(--cover-size)*1.36),1fr) auto auto auto;justify-items:center;padding:12px 28px calc(28px + env(safe-area-inset-bottom));gap:20px;overflow:hidden}
- .listening-stage {
-   --karaoke-cover-size: min(var(--cover-size), 32%);
-   --karaoke-edge: 2%;
-   --karaoke-gap: clamp(22px, 9%, 36px);
-   align-self: center;
-   margin-block: calc(var(--cover-size)*.18);
- }
+ .listening-stage { align-self: stretch; height: auto; }
+ .listening-art-stage { left: 0; width: var(--cover-size); transition: none; }
+ .karaoke-enabled .listening-art-stage { display: none; }
  .karaoke-toggle { grid-template-columns: 32px 30px 32px; gap: 4px; font-size: 11px; }
- .karaoke-line { font-size: clamp(15px, 4.35vw, 27px); }
+ .karaoke-panel { inset: 0; transition: none; }
+ .karaoke-enabled .karaoke-panel { transition: opacity .24s ease; }
+ .karaoke-viewport {
+   mask-image: linear-gradient(to bottom, transparent, #000 24%, #000 76%, transparent);
+ }
+ .karaoke-line { font-size: clamp(26px, 7.25vw, 40px); }
+ .karaoke-feedback { place-content: center; justify-items: center; text-align: center; }
  .karaoke-source { font-size: 10px; }
  .listening-details,.listening-controls,.listening-actions{width:100%;max-width:440px}
  .listening-details{display:flex;align-items:center;gap:16px;text-align:left}

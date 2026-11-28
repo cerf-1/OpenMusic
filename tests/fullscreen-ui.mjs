@@ -85,6 +85,7 @@ assert.equal(await page.locator('.player .player-tools').count(),1);
 await page.locator('.mini-art-button').click();
 await particles.waitFor();
 await page.setViewportSize({width:1440,height:1000});
+await page.locator('.player .playback').waitFor();
 assert.equal(await page.locator('.player .playback').count(),1);
 await page.setViewportSize({width:390,height:844});
 await page.locator('.fullscreen-menu').click();

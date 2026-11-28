@@ -94,8 +94,8 @@ export function createArtworkWave(canvas, readState) {
   }
   function paint(now){
     frame=0;if(disposed)return;
+    if(!width||!visible()){last=0;return;}
     const state=readState();
-    if(!visible()){last=0;return;}
     if(now-last<1000/30){frame=requestAnimationFrame(paint);return;}
     const dt=last?Math.min((now-last)/1000,.1):1/30;last=now;
     if(state.track!==previousTrack){previousTrack=state.track;relativeSignal.reset();level=0;bass=0;hit=0;bands.fill(0);}

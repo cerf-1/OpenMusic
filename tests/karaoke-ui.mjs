@@ -117,16 +117,51 @@ try {
   await expectLine('First line');
   assert.equal(await page.locator('.karaoke-reel.is-rolling').count(), 0);
 
-  for (const width of [1440, 390, 320]) {
-    await page.setViewportSize({width, height: width === 320 ? 568 : 850});
-    const image = await art.boundingBox();
-    const region = await panel.boundingBox();
-    const gap = region.x - image.x - image.width;
-    assert(gap >= (width > 720 ? 32 : 22) && region.x + region.width <= width, JSON.stringify({width, gap, image, region}));
+  const desktopCover = await art.boundingBox();
+  const desktopPanel = await panel.boundingBox();
+  assert(desktopPanel.x - desktopCover.x - desktopCover.width >= 32);
+
+  for (const [width, height] of [[390, 844], [320, 568], [720, 540]]) {
+    await page.setViewportSize({width, height});
+    await art.waitFor({state: 'hidden'});
     await expectMode(true);
-    if (process.env.UI_SCREENSHOT_DIR) await page.screenshot({path: `${process.env.UI_SCREENSHOT_DIR}/karaoke-${width}.png`});
+    await page.locator('#progress').fill('4.2');
+    await expectLine(lines[2].text);
+    const {region, stage, title, fontSize} = await panel.evaluate(element => ({
+      region: element.getBoundingClientRect().toJSON(),
+      stage: element.closest('.listening-stage').getBoundingClientRect().toJSON(),
+      title: document.querySelector('.listening-details').getBoundingClientRect().toJSON(),
+      fontSize: parseFloat(getComputedStyle(element.querySelector('.is-active')).fontSize),
+    }));
+    assert(Math.abs(region.width - stage.width) < 1 && region.width >= width - 56);
+    assert(Math.abs(region.height - stage.height) < 1 && region.bottom <= title.top);
+    assert(fontSize >= 26);
+    assert(await page.getByRole('button', {name: 'Play', exact: true}).isVisible());
+    if (process.env.UI_SCREENSHOT_DIR) {
+      await page.waitForFunction(() => {
+        const panel = document.querySelector('.karaoke-panel');
+        const line = panel.querySelector('.is-active');
+        return getComputedStyle(panel).opacity === '1' && getComputedStyle(line).opacity === '1'
+          && getComputedStyle(line).filter === 'blur(0px)';
+      });
+      await page.screenshot({path: `${process.env.UI_SCREENSHOT_DIR}/karaoke-${width}.png`});
+    }
+
+    await toggle.click();
+    await expectMode(false);
+    assert(await art.isVisible());
+    assert(!await panel.isVisible());
+    assert(Math.abs(await coverCenter() - width / 2) < 1);
+    await toggle.click();
+    await expectLine(lines[2].text);
+    assert(!await art.isVisible());
   }
+  await page.locator('#progress').fill('0.5');
+  await expectLine('First line');
   await page.setViewportSize({width: 1440, height: 1000});
+  await art.waitFor();
+  const restoredDesktopCover = await art.boundingBox();
+  assert(restoredDesktopCover.x + restoredDesktopCover.width < (await panel.boundingBox()).x);
   await toggle.click();
   await panel.waitFor({state: 'hidden'});
   await expectMode(false);
