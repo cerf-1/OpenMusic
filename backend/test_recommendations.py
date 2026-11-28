@@ -137,10 +137,12 @@ def test_radio_failure_and_empty_result(monkeypatch):
         assert recommendations.get_recommendations(seed) == {'items': []}
 
 
-def test_api_accepts_only_video_id(monkeypatch):
+def test_api_accepts_video_id_and_optional_expansion(monkeypatch):
+    requests = []
+
     def run(query, video_id, *, timeout, recommendation_request):
         assert timeout == 8
-        assert recommendation_request == {'video_id': 'A1234567890'}
+        requests.append(recommendation_request)
         return 'ok', {'items': []}
 
     monkeypatch.setattr('app.run_resolve', run)
@@ -150,6 +152,26 @@ def test_api_accepts_only_video_id(monkeypatch):
         assert response.json() == {'items': []}
         assert response.headers['cache-control'] == 'no-store'
         assert client.post('/api/v1/recommendations', json={'video_id': 'invalid'}).status_code == 422
+        assert client.post('/api/v1/recommendations', json={'video_id': 'A1234567890', 'expanded': True}).status_code == 200
+        assert client.post('/api/v1/recommendations', json={'video_id': 'A1234567890', 'expanded': 'yes'}).status_code == 422
+    assert requests == [{'video_id': 'A1234567890'}, {'video_id': 'A1234567890', 'expanded': True}]
+
+
+def test_expanded_radio_requests_and_returns_more_tracks(monkeypatch):
+    seed = 'A1234567890'
+    tracks = [{'videoId': f'D{i:010}', 'title': str(i)} for i in range(40)]
+
+    class Radio:
+        def __init__(self, requests_session):
+            pass
+
+        def get_watch_playlist(self, **options):
+            assert options == {'videoId': seed, 'radio': True, 'limit': 37}
+            return {'tracks': [{'videoId': seed, 'title': 'Seed'}, *tracks]}
+
+    monkeypatch.setattr(recommendations, 'YTMusic', Radio)
+    items = recommendations.get_recommendations(seed, expanded=True)['items']
+    assert [item['video_id'] for item in items] == [track['videoId'] for track in tracks[:36]]
 
 
 def test_discovery_api_validates_album_references(monkeypatch):

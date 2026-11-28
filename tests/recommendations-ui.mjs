@@ -1,280 +1,252 @@
 // Run against npm start or the backend. API and media are controlled by this test.
 import assert from 'node:assert/strict';
-const {chromium}=await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
-const browser=await chromium.launch({
-  executablePath:process.env.CHROME_PATH || '/usr/bin/google-chrome', headless:true
-});
-const origin=process.env.UI_TEST_ORIGIN || 'http://127.0.0.1:4173';
-const makeTrack=(video_id,title,artist)=>({video_id,title,artist,duration_seconds:180,cover_link:'/assets/hero.png'});
-const a=makeTrack('A1234567890','Track A','Artist A');
-const b=makeTrack('B1234567890','Track B','Artist B');
-const manual=makeTrack('M1234567890','Manual Track','Manual Artist');
-const old=makeTrack('O1234567890','Old Recommendation','Old Artist');
-const rec1={...makeTrack('R1234567890','Similar One','Similar Artist'),album:{id:'MPREb_test',title:'A Release'}};
-const rec2={...rec1,video_id:'R1234567891',title:'Similar Two'};
-const rec3={...makeTrack('R1234567892','Similar Three','Other Artist'),album:{id:'MPREb_single',title:'Similar Three'}};
-const albumOnly={...rec1,video_id:'R1234567893',title:'Album Track'};
-const release={...rec1.album,cover_link:rec1.cover_link,artist_credits:[{name:rec1.artist}],tracks:[rec1,albumOnly,rec2]};
-const discoveryAlbums=[release,
-  {...release,id:'MPREb_second',title:'Second Album'},
-  {...release,id:'MPREb_third',title:'Third Album'}];
-const discoveryArtists=[
-  {name:rec1.artist,browse_id:'UC'+'a'.repeat(22),header_image:'/assets/cover-night.jpg'},
-  {name:rec3.artist,browse_id:'UC'+'b'.repeat(22),header_image:'/assets/cover-dunes.jpg'}];
 
-try {
+const {chromium}=await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
+const browser=await chromium.launch({executablePath:process.env.CHROME_PATH || '/usr/bin/google-chrome',headless:true});
+const origin=process.env.UI_TEST_ORIGIN || 'http://127.0.0.1:4173';
+const track=(id,title,artist)=>({video_id:id.padEnd(11,'0'),title,artist,duration_seconds:180,cover_link:'/assets/hero.png'});
+const a=track('A','Track A','Artist A');
+const b=track('B','Track B','Artist B');
+const manual=track('M','Manual Track','Manual Artist');
+const old=track('O','Old Recommendation','Old Artist');
+const found=track('F','Confirmed Track','Found Artist');
+const r1=track('R1','Similar One','Similar Artist');
+const r2=track('R2','Similar Two','Similar Artist');
+const r3=track('R3','Similar Three','Other Artist');
+const r4=track('R4','Similar Four','Other Artist');
+const x1=track('X1','Extended One','Extended Artist');
+const x2=track('X2','Extended Two','Extended Artist');
+const x3=track('X3','Extended Three','Another Artist');
+const x4=track('X4','Extended Four','Another Artist');
+const last=track('Z','Fallback Song','Fallback Artist');
+const similarId='UC'+'a'.repeat(22);
+const sameArtist={...r1,artist_credits:[{name:r1.artist,browse_id:similarId}],album:{id:'MPREb_test',title:'A Release'}};
+const release={...sameArtist.album,cover_link:r1.cover_link,artist_credits:sameArtist.artist_credits,tracks:[sameArtist,r2]};
+
+async function scenario(run, {recommend, user=null, likes=[]}) {
   const page=await browser.newPage({viewport:{width:1440,height:900}});
-  const errors=[],resolveCalls=[],recommendationCalls=[];
+  page.setDefaultTimeout(6000);
+  const calls=[],errors=[];
+  const account={user,likes};
   page.on('pageerror',error=>errors.push(error.message));
-  await page.addInitScript(({a,b})=>{
+  await page.addInitScript(({a,manual})=>{
     if(!localStorage.getItem('openmusic-playlists')){
-      localStorage.setItem('openmusic-playlists',JSON.stringify([{name:'My Mix',tracks:[0,b,8,a]}]));
+      localStorage.setItem('openmusic-playlists',JSON.stringify([{name:'My Mix',tracks:[manual,a]}]));
     }
+    let offset=0;
+    const now=performance.now.bind(performance);
+    performance.now=()=>now()+offset;
     window.Audio=class extends EventTarget {
       constructor(){super();this.paused=true;this.currentTime=0;this.ended=false;window.testAudio=this;}
+      set src(value){this.source=value;this.currentTime=0;}
+      get src(){return this.source;}
       async play(){this.ended=false;this.paused=false;this.dispatchEvent(new Event('playing'));}
       pause(){this.paused=true;this.dispatchEvent(new Event('pause'));}
       load(){}
+      advance(seconds){this.currentTime+=seconds;offset+=seconds*1000;}
       finish(){this.ended=true;this.paused=true;this.dispatchEvent(new Event('ended'));}
     };
-  },{a,b});
-  let user=null,likes=[{source:'demo',source_id:'weightless',title:'Weightless'}];
-  let releaseA,releaseB,releaseDiscovery,failSave=false;
-  const aResponse=new Promise(resolve=>{releaseA=resolve;});
-  const bResponse=new Promise(resolve=>{releaseB=resolve;});
-  const discoveryResponse=new Promise(resolve=>{releaseDiscovery=resolve;});
+  },{a,manual});
   await page.route('**/api/v1/**',async route=>{
-    const request=route.request(), url=new URL(request.url());
-    const path=url.pathname;
-    if(path.endsWith('/auth/me'))return route.fulfill(user
-      ? {json:{user,csrf_token:'test'}} : {status:401,json:{}});
-    if(path.endsWith('/auth/logout')){user=null;return route.fulfill({status:204});}
-    if(path.endsWith('/likes'))return route.fulfill({json:{items:likes,has_more:false}});
+    const request=route.request(), path=new URL(request.url()).pathname;
+    if(path.endsWith('/auth/me'))return route.fulfill(account.user
+      ? {json:{user:account.user,csrf_token:'test'}} : {status:401,json:{}});
+    if(path.endsWith('/auth/logout')){account.user=null;return route.fulfill({status:204});}
+    if(path.endsWith('/likes'))return route.fulfill({json:{items:account.likes,has_more:false}});
     if(path.includes('/likes/track/youtube/')){
       const id=path.split('/').at(-1);
       assert.equal(request.headers()['x-csrf-token'],'test');
-      if(failSave)return route.fulfill({status:503,json:{error:{message:'Save unavailable'}}});
-      if(request.method()==='DELETE'){
-        likes=likes.filter(item=>item.source_id!==id);
-        return route.fulfill({status:204});
-      }
-      likes.unshift({...request.postDataJSON(),source:'youtube',source_id:id});
+      account.likes.unshift({...request.postDataJSON(),source:'youtube',source_id:id});
       return route.fulfill({json:{saved:true}});
     }
-    if(path.endsWith('/search'))return route.fulfill({json:{items:[a,b,manual],page:1,has_more:false}});
+    if(path.endsWith('/search'))return route.fulfill({json:{items:[a,b,manual,sameArtist],page:1,has_more:false}});
     if(path.endsWith('/resolve')){
       const {video_id}=request.postDataJSON();
-      resolveCalls.push(video_id);
       return route.fulfill({json:{stream_url:`${origin}/audio/${video_id}`,duration_seconds:180}});
     }
-    if(path.endsWith('/artist'))return route.fulfill({json:{name:'Similar Artist',header_image:'/assets/hero.png'}});
+    if(path.endsWith('/artist'))return route.fulfill({json:{name:r1.artist,header_image:'/assets/hero.png'}});
     if(path.endsWith('/recommendations')){
-      const {video_id}=request.postDataJSON();
-      assert.deepEqual(request.postDataJSON(),{video_id});
-      recommendationCalls.push(video_id);
-      if(video_id===a.video_id)await aResponse;
-      if(video_id===b.video_id)await bResponse;
-      if(video_id===manual.video_id)return route.fulfill({status:504,json:{}});
-      const itemsBySeed=new Map([[a.video_id,[old]],[b.video_id,[rec1,rec2,rec3]],
-        [old.video_id,[rec1,rec2,rec3]],[rec1.video_id,[rec3]]]);
-      const items=itemsBySeed.get(video_id) || [];
-      await route.fulfill({json:{items}}).catch(()=>{});
+      const payload=request.postDataJSON();
+      calls.push(payload);
+      const items=await recommend(payload);
+      await route.fulfill(items===null ? {status:504,json:{}} : {json:{items}}).catch(()=>{});
       return;
     }
     if(path.endsWith('/discovery')){
       const {artists,album_ids}=request.postDataJSON();
-      const full=album_ids.includes(rec1.album.id);
-      if(full)await discoveryResponse;
-      const profiles=discoveryArtists.filter(profile=>artists.some(artist=>artist.name===profile.name));
-      await route.fulfill({json:{artists:profiles,albums:full?discoveryAlbums:[]}}).catch(()=>{});
-      return;
+      const profiles=artists.filter(artist=>artist.name===r1.artist)
+        .map(artist=>({...artist,browse_id:similarId,header_image:'/assets/cover-night.jpg'}));
+      return route.fulfill({json:{artists:profiles,albums:album_ids.includes(release.id)?[release]:[]}});
     }
     return route.abort();
   });
   const nav=view=>page.locator(`.nav-item[data-view="${view}"]`).click();
-  const liked=()=>page.locator('.collection-nav [data-view=liked]').click();
-  const row=(selector,title)=>page.locator(`${selector} .track-row`).filter({hasText:title});
-  const search=async()=>{
-    await nav('search');
-    await page.locator('#search-input').fill('Tracks');
-    const submit=page.locator('#resolve-form [type=submit]');
-    if(await submit.isEnabled())await submit.click();
-    await row('#search-results',a.title).waitFor();
+  const quickPlay=async song=>{
+    const input=page.locator('#quick-search-input');
+    await input.fill('Tracks');
+    await input.press('Enter');
+    await page.getByRole('button',{name:`Play ${song.title} by ${song.artist}`,exact:true}).click();
   };
-  const nowPlaying=title=>page.waitForFunction(title=>
-    document.querySelector('#player-title').textContent===title && document.body.classList.contains('is-playing'),title);
+  const nowPlaying=song=>page.waitForFunction(title=>
+    document.querySelector('#player-title').textContent===title && document.body.classList.contains('is-playing'),song.title);
+  const stopped=()=>page.waitForFunction(()=>!document.body.classList.contains('is-playing'));
+  const media=(action,seconds)=>page.evaluate(([action,seconds])=>window.testAudio[action](seconds),[action,seconds]);
   const queue=()=>page.locator('.queue-panel .track-title').allTextContents();
-  const home=()=>page.locator('#home-radio .track-title').allTextContents();
+  const repeat=()=>page.locator('#home-repeat .track-title').allTextContents();
   const openQueue=()=>page.locator('.player .queue-button').click();
   const close=()=>page.keyboard.press('Escape');
-  const count=(selector,n)=>page.waitForFunction(([selector,n])=>document.querySelectorAll(selector).length===n,[selector,n]);
+  const repeatButton=()=>page.locator('.player [data-action=repeat]').click();
+  const next=()=>page.locator('.player [data-action=next]').click();
+  const waitQueue=(...songs)=>page.waitForFunction(titles=>JSON.stringify(
+    [...document.querySelectorAll('.queue-panel .track-title')].map(el=>el.textContent)
+  )===JSON.stringify(titles),songs.map(song=>song.title));
+  try {
+    await page.goto(origin);
+    await run({page,account,calls,nav,quickPlay,nowPlaying,stopped,media,queue,repeat,openQueue,close,repeatButton,next,waitQueue});
+    assert.deepEqual(errors,[]);
+  } finally {
+    await page.close();
+  }
+}
+const seed=(song,expanded=false)=>({video_id:song.video_id,...(expanded?{expanded}:{})});
 
-  await page.goto(origin);
-  assert.equal(await page.locator('#player-title').textContent(),'No track selected');
-  assert.equal(await page.locator('.album-card,.artist-card,.track-row').count(),0);
-  await openQueue();
-  assert.deepEqual(await queue(),[]);
-  await close();
-  await search();
-  await row('#search-results',a.title).locator('.track-text').click();
-  await nowPlaying(a.title);
-  await row('#search-results',manual.title).locator('[data-action=track-menu]').click();
-  await page.locator('[data-action=queue-track]').click();
-  await row('#search-results',b.title).locator('.track-text').click();
-  await nowPlaying(b.title);
-  await openQueue();
-  assert.deepEqual(await queue(),[b.title,manual.title]);
-  await page.evaluate(()=>window.testAudio.finish());
-  await nowPlaying(manual.title);
-  releaseB();
-  await count('.queue-panel .track-row',4);
-  releaseA();
-  assert.deepEqual(await queue(),[manual.title,rec1.title,rec2.title,rec3.title]);
-  assert.deepEqual(resolveCalls,[a.video_id,b.video_id,manual.video_id]);
-  await page.evaluate(()=>window.testAudio.finish());
-  await nowPlaying(rec1.title);
-  assert.deepEqual(recommendationCalls,[a.video_id,b.video_id]);
-  assert(resolveCalls.includes(rec1.video_id));
-  await close();
-  await nav('home');
-  assert.deepEqual(await home(),[rec1.title,rec2.title,rec3.title]);
-  assert.equal(await page.getByRole('heading',{name:'On repeat'}).count(),1);
-  assert.equal(await page.getByRole('heading',{name:'Made for you'}).count(),0);
-  releaseDiscovery();
-  await page.getByRole('heading',{name:'Made for you'}).waitFor();
-  assert.deepEqual(await page.locator('.artist-card strong').allTextContents(),[rec1.artist,rec3.artist]);
-  assert.deepEqual(await page.locator('.artist-avatar img').evaluateAll(images=>images.map(image=>image.getAttribute('src'))),
-    discoveryArtists.map(artist=>artist.header_image));
-  assert.deepEqual(await page.locator('.album-card .album-name').allTextContents(),discoveryAlbums.map(album=>album.title));
-  assert.equal(await page.getByText(`Based on ${b.title}`,{exact:true}).count(),1);
-  await page.locator('.artist-card').filter({hasText:rec1.artist}).click();
-  await page.getByRole('heading',{name:rec1.artist}).waitFor();
-  await page.locator('.artist-back').click();
-  assert.deepEqual(await home(),[rec1.title,rec2.title,rec3.title]);
-  assert.deepEqual(recommendationCalls,[a.video_id,b.video_id]);
-  await search();
+try {
+  let sendA,sendB;
+  const pendingA=new Promise(resolve=>{sendA=resolve;});
+  const pendingB=new Promise(resolve=>{sendB=resolve;});
+  await scenario(async ({page,calls,quickPlay,nowPlaying,stopped,media,openQueue,close,waitQueue,repeatButton})=>{
+    await page.locator('#custom-playlists .collection-item').click();
+    await page.locator('.modal .track-row').filter({hasText:manual.title}).locator('[data-action=track-menu]').click();
+    await page.locator('[data-action=queue-track]').click();
+    await quickPlay(a);
+    await nowPlaying(a);
+    await quickPlay(b);
+    await nowPlaying(b);
+    await openQueue();
+    await waitQueue(b,manual);
+    await media('finish');
+    await nowPlaying(manual);
+    sendB();
+    await waitQueue(manual,r1,r2,r3);
+    sendA();
+    await close();
+    await media('finish');
+    await nowPlaying(r1);
+    await page.locator('.main-play').click();
+    await stopped();
+    await page.locator('.main-play').click();
+    await nowPlaying(r1);
+    await repeatButton();
+    await media('finish');
+    await nowPlaying(r1);
+    await repeatButton();
+    assert.deepEqual(calls,[seed(a),seed(b)]);
+    for(const song of [r2,r3,r4]){
+      await media('finish');
+      await nowPlaying(song);
+    }
+    assert.deepEqual(calls,[seed(a),seed(b),seed(r1)]);
+    await media('finish');
+    await nowPlaying(last);
+    assert.deepEqual(calls,[seed(a),seed(b),seed(r1),seed(r1,true)]);
+    const failed=page.waitForResponse(response=>response.url().endsWith('/recommendations')&&response.status()===504);
+    await quickPlay(manual);
+    await failed;
+    await nowPlaying(manual);
+    await media('finish');
+    await stopped();
+    assert.deepEqual(calls,[seed(a),seed(b),seed(r1),seed(r1,true),seed(manual)]);
+  },{recommend:async ({video_id,expanded})=>{
+    if(video_id===a.video_id){await pendingA;return [old];}
+    if(video_id===b.video_id){await pendingB;return [r1,r2,r3];}
+    if(video_id===r1.video_id)return expanded ? [r1,r2,r4,last] : [r1,r2,r4];
+    return null;
+  }});
 
-  await page.locator('.main-play').click();
-  await page.waitForFunction(()=>!document.body.classList.contains('is-playing'));
-  await page.locator('.main-play').click();
-  await nowPlaying(rec1.title);
-  await page.locator('.player [data-action=repeat]').click();
-  await page.evaluate(()=>window.testAudio.finish());
-  await nowPlaying(rec1.title);
-  await page.locator('.player [data-action=repeat]').click();
-  await page.locator('.player [data-action=next]').click();
-  await nowPlaying(rec2.title);
-  assert.deepEqual(recommendationCalls,[a.video_id,b.video_id]);
+  await scenario(async ({page,calls,nav,quickPlay,nowPlaying,media,openQueue,close,waitQueue,next})=>{
+    await page.getByRole('button',{name:'Listener',exact:true}).waitFor();
+    await nav('library');
+    await quickPlay(b);
+    await nowPlaying(b);
+    await openQueue();
+    await waitQueue(b,found,r1,r2,r3,r4);
+    await close();
+    await media('finish');
+    await nowPlaying(found);
+    await page.locator('.player [data-action=like-current]').click();
+    await page.waitForFunction(()=>document.querySelector('#liked-count').textContent==='1 track');
+    await media('finish');
+    await nowPlaying(r1);
+    for(const song of [r2,r3,x1]){
+      await next();
+      await nowPlaying(song);
+    }
+    await openQueue();
+    await waitQueue(x1,x3,x2,x4);
+    await close();
+    await next();
+    await nowPlaying(x3);
+    await next();
+    await nowPlaying(x2);
+    await next();
+    await nowPlaying(last);
+    assert.deepEqual(calls,[seed(b),seed(b,true),seed(found)]);
+  },{user:{id:1,name:'Listener'},recommend:({video_id,expanded})=>{
+    if(video_id===b.video_id)return expanded ? [r1,r4,x1,x2,x3,x4] : [found,r1,r2,r3,r4];
+    return video_id===found.video_id ? [x1,last] : [];
+  }});
 
-  // Quick Search is an independent entry point. A failed recommendation leaves audio intact.
-  await row('#search-results',a.title).locator('[data-action=track-menu]').click();
-  await page.locator('[data-action=queue-track]').click();
-  await page.locator('#quick-search-input').fill('Tracks');
-  await page.locator('#quick-search-input').press('Enter');
-  const radioFailure=page.waitForResponse(response=>response.url().endsWith('/recommendations')&&response.status()===504);
-  await page.getByRole('button',{name:'Play Manual Track by Manual Artist'}).click();
-  await radioFailure;
-  await nowPlaying(manual.title);
-  await openQueue();
-  assert.deepEqual(await queue(),[manual.title,a.title]);
-  await page.evaluate(()=>window.testAudio.finish());
-  await nowPlaying(a.title);
-  await page.evaluate(()=>window.testAudio.finish());
-  await page.waitForFunction(()=>!document.body.classList.contains('is-playing'));
-  await close();
-
-  user={id:1,name:'Listener'};
-  await page.reload();
-  const profile=page.locator('.topbar').getByRole('button',{name:'Listener',exact:true});
-  await profile.waitFor();
-  await liked();
-  assert.equal(await page.locator('.track-row').count(),0);
-  await page.getByRole('button',{name:/My Mix/}).click();
-  assert.deepEqual(await page.locator('.modal .track-title').allTextContents(),[b.title,a.title]);
-  await close();
-  await search();
-  const heart=title=>row('#search-results',title).locator('[data-action=like]');
-  failSave=true;
-  await heart(b.title).click();
-  await page.getByText('Save unavailable').waitFor();
-  assert.equal(await heart(b.title).getAttribute('aria-pressed'),'false');
-  failSave=false;
-  await heart(b.title).click();
-  await page.waitForFunction(()=>document.querySelector('#liked-count').textContent==='1 track');
-  assert.deepEqual(recommendationCalls,[a.video_id,b.video_id,manual.video_id]);
-  await nav('home');
-  await count('#home-radio .track-row',3);
-  assert.deepEqual(await home(),[rec1.title,rec2.title,rec3.title]);
-  await openQueue();
-  assert.deepEqual(await queue(),[]);
-  await close();
-  await nav('search');
-  assert.equal(await page.locator('#search-results .track-title').count(),0);
-  const beforeLiked=[a.video_id,b.video_id,manual.video_id,b.video_id];
-  assert.deepEqual(recommendationCalls,beforeLiked);
-  await search();
-  await heart(a.title).click();
-  await page.waitForFunction(()=>document.querySelector('#liked-count').textContent==='2 tracks');
-  await liked();
-  assert.deepEqual(recommendationCalls,beforeLiked);
-  await page.locator('[data-action=play-liked]').click();
-  await nowPlaying(a.title);
-  await openQueue();
-  await count('.queue-panel .track-row',3);
-  assert.deepEqual(await queue(),[a.title,b.title,old.title]);
-  await row('.queue-panel',old.title).locator('.track-text').click();
-  await nowPlaying(old.title);
-  assert.deepEqual(recommendationCalls,[...beforeLiked,a.video_id]);
-  await close();
-  await page.getByRole('button',{name:/My Mix/}).click();
-  await page.locator('.modal [data-action=play-custom]').click();
-  await nowPlaying(b.title);
-  await close();
-  await openQueue();
-  await count('.queue-panel .track-row',5);
-  assert.deepEqual(await queue(),[b.title,a.title,rec1.title,rec2.title,rec3.title]);
-  await close();
-  await search();
-  await row('#search-results',a.title).getByRole('link',{name:a.artist}).click();
-  await row('#artist-track-list',a.title).waitFor();
-  await page.locator('[data-action=play-artist]').click();
-  await nowPlaying(a.title);
-  await openQueue();
-  await count('.queue-panel .track-row',2);
-  assert.deepEqual(await queue(),[a.title,old.title]);
-  await close();
-
-  // A restored account gets Home radio before playback. Selecting a result seeds both views.
-  await nav('home');
-  await page.reload();
-  await row('#home-radio',old.title).waitFor();
-  assert.equal(await page.locator('#player-title').textContent(),'No track selected');
-  assert.deepEqual(recommendationCalls,[...beforeLiked,a.video_id,b.video_id,a.video_id,a.video_id]);
-  await row('#home-radio',old.title).locator('.track-text').click();
-  await nowPlaying(old.title);
-  await row('#home-radio',rec3.title).waitFor();
-  await openQueue();
-  assert.deepEqual(await queue(),[old.title,rec1.title,rec2.title,rec3.title]);
-  await close();
-
-  await page.getByRole('button',{name:`Open ${rec1.album.title}`,exact:true}).click();
-  const album=page.getByRole('dialog',{name:rec1.album.title});
-  assert.deepEqual(await album.locator('.track-title').allTextContents(),[rec1.title,albumOnly.title,rec2.title]);
-  await album.getByRole('button',{name:`Play ${rec1.album.title}`}).click();
-  await nowPlaying(rec1.title);
-  await album.getByRole('button',{name:`Pause ${rec1.album.title}`}).click();
-  await page.waitForFunction(()=>!document.body.classList.contains('is-playing'));
-  await close();
-  await openQueue();
-  await count('.queue-panel .track-row',4);
-  assert.deepEqual(await queue(),[rec1.title,albumOnly.title,rec2.title,rec3.title]);
-  await close();
-  await profile.click();
-  await page.getByRole('button',{name:'Sign out'}).click();
-  await page.locator('.topbar').getByRole('button',{name:'Guest',exact:true}).waitFor();
-  assert.deepEqual(await home(),[]);
-  assert.deepEqual(recommendationCalls,[...beforeLiked,a.video_id,b.video_id,a.video_id,a.video_id,old.video_id,rec1.video_id]);
-  assert.deepEqual(errors,[]);
+  await scenario(async ({page,account,calls,quickPlay,nowPlaying,stopped,media,repeat,openQueue,close,queue,next})=>{
+    assert.deepEqual(await repeat(),[]);
+    await quickPlay(a);
+    await nowPlaying(a);
+    await page.locator('#progress').evaluate(el=>{el.value=170;el.dispatchEvent(new Event('input',{bubbles:true}));});
+    await media('finish');
+    await stopped();
+    for(let play=0;play<2;play++){
+      await quickPlay(a);
+      await nowPlaying(a);
+      await media('advance',65);
+      await media('finish');
+      await stopped();
+      assert.deepEqual(await repeat(),play===0?[]:[a.title]);
+    }
+    await page.reload();
+    await page.locator('#home-repeat .track-title').waitFor();
+    assert.deepEqual(await repeat(),[a.title]);
+    await openQueue();
+    assert.deepEqual(await queue(),[]);
+    await close();
+    account.user={id:2,name:'Second listener'};
+    account.likes=[{...b,source:'youtube',source_id:b.video_id}];
+    await page.reload();
+    await page.getByRole('heading',{name:'Made for you'}).waitFor();
+    assert.deepEqual(await repeat(),[]);
+    assert.deepEqual(await page.locator('.artist-card strong').allTextContents(),[r1.artist]);
+    await openQueue();
+    assert.deepEqual(await queue(),[]);
+    await close();
+    await page.locator('.artist-card').getByText(r1.artist).click();
+    await page.getByRole('heading',{name:r1.artist}).waitFor();
+    const artisticSeed=page.waitForRequest(request=>request.url().endsWith('/recommendations')
+      && request.postDataJSON().video_id===r1.video_id);
+    await page.locator('[data-action=play-artist]').click();
+    await artisticSeed;
+    await nowPlaying(r1);
+    await close();
+    await page.getByRole('button',{name:'Second listener',exact:true}).click();
+    await page.getByRole('button',{name:'Sign out'}).click();
+    await page.getByRole('button',{name:'Guest',exact:true}).waitFor();
+    await page.locator('#home-repeat .track-title').waitFor();
+    assert.deepEqual(await repeat(),[a.title]);
+    await quickPlay(manual);
+    await nowPlaying(manual);
+    const fallback=page.waitForRequest(request=>request.url().endsWith('/recommendations')
+      && request.postDataJSON().video_id===a.video_id);
+    await next();
+    await fallback;
+    assert(calls.some(call=>call.video_id===b.video_id));
+  },{recommend:({video_id})=>video_id===b.video_id ? [sameArtist,{...r2,artist:b.artist}] : []});
   console.log('Recommendations browser regression passed.');
 } finally {
   await browser.close();

@@ -13,6 +13,7 @@ from resolver import ID, ResolveError, choose_cover
 
 log = logging.getLogger(__name__)
 LIMIT = 12
+EXPANDED_LIMIT = 36
 DISCOVERY_ALBUM_LIMIT = 8
 ALBUM_ID = re.compile(r'MPRE[A-Za-z0-9_-]{3,100}')
 
@@ -167,12 +168,13 @@ def get_discovery(artists, album_ids):
     return {'artists': [profile for profile, _ in profiles], 'albums': albums[:DISCOVERY_ALBUM_LIMIT]}
 
 
-def get_recommendations(video_id):
+def get_recommendations(video_id, expanded=False):
+    limit = EXPANDED_LIMIT if expanded else LIMIT
     try:
         with Session() as session:
             session.request = partial(session.request, timeout=5)
             radio = YTMusic(requests_session=session)
-            tracks = radio.get_watch_playlist(videoId=video_id, radio=True, limit=LIMIT + 1)['tracks']
+            tracks = radio.get_watch_playlist(videoId=video_id, radio=True, limit=limit + 1)['tracks']
     except Exception as exc:
         log.warning('YouTube Music Radio unavailable: %s', type(exc).__name__)
         return {'items': []}
@@ -186,6 +188,6 @@ def get_recommendations(video_id):
             continue
         items.append(queue_item(track, candidate, title))
         seen.add(candidate)
-        if len(items) == LIMIT:
+        if len(items) == limit:
             break
     return {'items': items}

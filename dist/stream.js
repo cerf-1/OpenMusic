@@ -14,11 +14,11 @@ export async function searchTracks(body, signal) {
   return data;
 }
 
-export async function recommendTracks(video_id, signal) {
+export async function recommendTracks(video_id, signal, {expanded = false} = {}) {
   try {
     const response = await fetch(`${API_BASE}/api/v1/recommendations`, {
       method:'POST', headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({video_id}),
+      body:JSON.stringify(expanded ? {video_id, expanded} : {video_id}),
       signal:AbortSignal.any([signal, AbortSignal.timeout(12000)])
     });
     const data = response.ok ? await response.json() : null;
