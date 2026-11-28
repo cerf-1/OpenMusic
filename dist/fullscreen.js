@@ -1,4 +1,4 @@
-import { startFullscreenParticles } from './fullscreen-particles.js?v=3';
+import { startFullscreenParticles } from './fullscreen-particles.js?v=4';
 import { createKaraoke } from './karaoke.js?v=1';
 
 // Reuse the live controls on mobile and restore their exact positions on exit.

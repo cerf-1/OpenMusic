@@ -34,7 +34,7 @@ function resetParticle(particle) {
   particle.progress = 0;
 }
 
-function drawStreak(context, sprite, particle, width, height, artX, artY, artWidth, artHeight, scale) {
+function drawStreak(context, sprite, particle, width, height, centerX, centerY, targetWidth, targetHeight, scale) {
   // Pick a point along the viewport perimeter, weighted by each edge's length.
   const edge = particle.edge * 2 * (width + height);
   let startX;
@@ -53,14 +53,14 @@ function drawStreak(context, sprite, particle, width, height, artX, artY, artWid
     startY = 2 * (width + height) - edge;
   }
 
-  const targetX = artX + particle.targetX * artWidth * .42;
-  const targetY = artY + particle.targetY * artHeight * .42;
+  const targetX = centerX + particle.targetX * targetWidth * .42;
+  const targetY = centerY + particle.targetY * targetHeight * .42;
   const dx = (targetX - startX) * 1.17;
   const dy = (targetY - startY) * 1.17;
   const distance = Math.hypot(dx, dy);
   if (distance < 1) return;
 
-  // Travel faster in the foreground and lose speed as the cover takes over.
+  // Travel faster in the foreground and slow down near the target.
   const remaining = 1 - particle.progress;
   const radius = remaining * (.62 + .38 * remaining);
   const x = targetX - dx * radius;
@@ -100,10 +100,13 @@ export function startFullscreenParticles(room) {
     const height = room.clientHeight;
     const origin = layer.getBoundingClientRect();
     const cover = art.getBoundingClientRect();
-    const artX = cover.left - origin.left + cover.width / 2;
-    const artY = cover.top - origin.top + cover.height / 2;
+    const coverVisible = cover.width > 0 && cover.height > 0;
+    const centerX = coverVisible ? cover.left - origin.left + cover.width / 2 : width / 2;
+    const centerY = coverVisible ? cover.top - origin.top + cover.height / 2 : height / 2;
+    const targetWidth = coverVisible ? cover.width : 0;
+    const targetHeight = coverVisible ? cover.height : 0;
 
-    if (width && height && cover.width && cover.height) {
+    if (width && height) {
       const scale = Math.min(window.devicePixelRatio || 1, 1.5, Math.sqrt(2300000 / (width * height)));
       const pixelWidth = Math.ceil(width * scale);
       const pixelHeight = Math.ceil(height * scale);
@@ -128,7 +131,7 @@ export function startFullscreenParticles(room) {
       for (const particle of particles) {
         particle.progress += delta / particle.duration;
         if (particle.progress >= 1) resetParticle(particle);
-        drawStreak(context, sprite, particle, width, height, artX, artY, cover.width, cover.height, scale);
+        drawStreak(context, sprite, particle, width, height, centerX, centerY, targetWidth, targetHeight, scale);
       }
     }
     frame = requestAnimationFrame(draw);

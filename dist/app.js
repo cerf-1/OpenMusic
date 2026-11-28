@@ -3,7 +3,7 @@ import { API_BASE } from './config.js';
 import { FavoritesClient, favoriteIdentity, favoriteMetadata } from './favorites.js?v=2';
 import { createArtworkWave } from './artwork-wave.js?v=9';
 import { AudioEngine, searchTracks, recommendTracks, discoverMusic } from './stream.js?v=12';
-import { createFullscreenLayout } from './fullscreen.js?v=11';
+import { createFullscreenLayout } from './fullscreen.js?v=12';
 import { createPlayerMaterial } from './liquid-glass.js?v=3';
 
 let coverWave = null;

@@ -125,6 +125,8 @@ try {
     await page.setViewportSize({width, height});
     await art.waitFor({state: 'hidden'});
     await expectMode(true);
+    const previousFrame = await page.locator('.fullscreen-particles').evaluate(canvas => canvas.toDataURL());
+    await page.waitForFunction(previous => document.querySelector('.fullscreen-particles').toDataURL() !== previous, previousFrame);
     await page.locator('#progress').fill('4.2');
     await expectLine(lines[2].text);
     const {region, stage, title, fontSize} = await panel.evaluate(element => ({
