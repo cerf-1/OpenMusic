@@ -16,7 +16,18 @@ html:has(> body.has-fullscreen){scrollbar-gutter:stable}
 .listening-room:after{content:'';position:absolute;inset:0;z-index:-2;pointer-events:none;background:linear-gradient(180deg,#22222235,#1717179e)}
 .fullscreen-particle-layer{position:sticky;top:0;height:0;z-index:-1;pointer-events:none}
 .fullscreen-particles{position:absolute;top:0;left:0;width:100%;height:0}
-.listening-room .fullscreen-header{display:flex;justify-content:flex-start;align-items:center;gap:20px;padding:20px 28px;height:80px;box-sizing:border-box}
+.listening-room .fullscreen-header {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr) auto minmax(0, 1fr) 40px;
+  align-items: center;
+  gap: 12px;
+  padding: 20px 28px;
+  height: 80px;
+  box-sizing: border-box;
+}
+.fullscreen-back { grid-area: 1 / 1; }
+.fullscreen-context { grid-area: 1 / 2; }
+.fullscreen-menu { grid-area: 1 / 5; }
 .listening-room .icon-button{width:40px;height:40px;color:#dbdbdb;border-radius:50%;flex-shrink:0}
 .listening-room .icon-button:hover{background:#ffffff12;color:#fff}
 .listening-room .icon-button svg{width:20px;height:20px}
@@ -24,7 +35,7 @@ html:has(> body.has-fullscreen){scrollbar-gutter:stable}
 .listening-stage {
   --karaoke-cover-size: min(var(--cover-size), 39%);
   --karaoke-edge: 7%;
-  --karaoke-gap: clamp(24px, 7%, 78px);
+  --karaoke-gap: clamp(32px, 8.5%, 98px);
   --karaoke-ease: cubic-bezier(.22, .61, .36, 1);
   position: relative;
   display: grid;
@@ -56,7 +67,8 @@ html:has(> body.has-fullscreen){scrollbar-gutter:stable}
   align-items: center;
   gap: 6px;
   min-height: 44px;
-  margin-inline-start: auto;
+  grid-area: 1 / 3;
+  justify-self: center;
   padding: 0;
   color: #dedede;
   font-size: 12px;
@@ -64,8 +76,8 @@ html:has(> body.has-fullscreen){scrollbar-gutter:stable}
 }
 .karaoke-cover-label { text-align: end; }
 .karaoke-text-label { text-align: start; }
-.karaoke-toggle[aria-checked="false"] .karaoke-cover-label,
-.karaoke-toggle[aria-checked="true"] .karaoke-text-label { visibility: hidden; }
+.karaoke-toggle[aria-checked="true"] .karaoke-cover-label,
+.karaoke-toggle[aria-checked="false"] .karaoke-text-label { visibility: hidden; }
 .karaoke-switch-track {
   box-sizing: border-box;
   height: 17px;
@@ -168,7 +180,11 @@ html:has(> body.has-fullscreen){scrollbar-gutter:stable}
  .now-playing-info{margin-left:5px}
  .has-fullscreen > .player{visibility:hidden;pointer-events:none}
  .listening-room.fullscreen-player{inset:0;border-radius:0;overscroll-behavior:contain}
- .listening-room .fullscreen-header{height:calc(64px + env(safe-area-inset-top));padding:calc(12px + env(safe-area-inset-top)) 20px 12px;display:grid;grid-template-columns:40px minmax(0,1fr) auto 40px;gap:8px}
+ .listening-room .fullscreen-header {
+   height: calc(64px + env(safe-area-inset-top));
+   padding: calc(12px + env(safe-area-inset-top)) clamp(10px, 3vw, 20px) 12px;
+   gap: 4px;
+ }
  .fullscreen-context{display:block;text-align:center;min-width:0}
  .fullscreen-context span{display:block;font-size:9px;font-weight:650;letter-spacing:1.1px;color:#a7a7a7;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
  .fullscreen-context strong{display:block;margin-top:3px;font-size:13px;font-weight:750;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -178,11 +194,11 @@ html:has(> body.has-fullscreen){scrollbar-gutter:stable}
  .listening-stage {
    --karaoke-cover-size: min(var(--cover-size), 32%);
    --karaoke-edge: 2%;
-   --karaoke-gap: clamp(16px, 7%, 28px);
+   --karaoke-gap: clamp(22px, 9%, 36px);
    align-self: center;
    margin-block: calc(var(--cover-size)*.18);
  }
- .karaoke-toggle { grid-template-columns: 32px 30px 32px; gap: 4px; margin: 0; font-size: 11px; }
+ .karaoke-toggle { grid-template-columns: 32px 30px 32px; gap: 4px; font-size: 11px; }
  .karaoke-line { font-size: clamp(15px, 4.35vw, 27px); }
  .karaoke-source { font-size: 10px; }
  .listening-details,.listening-controls,.listening-actions{width:100%;max-width:440px}
@@ -214,6 +230,10 @@ html:has(> body.has-fullscreen){scrollbar-gutter:stable}
  .listening-actions .player-tools input{display:block;width:96px}
  .listening-actions .fullscreen-button{display:none}
  .listening-room button:focus-visible{outline:2px solid #cecece;outline-offset:4px}
+}
+@media(max-width:360px){
+ .fullscreen-context span { white-space: normal; line-height: 1.15; }
+ .fullscreen-context strong { font-size: 12px; }
 }
 @media(max-width:720px) and (max-height:600px){
  .listening-layout{gap:12px;padding-bottom:calc(16px + env(safe-area-inset-bottom))}

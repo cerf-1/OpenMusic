@@ -67,6 +67,17 @@ try {
   const art = page.locator('.listening-art');
   const panel = page.locator('.karaoke-panel');
   const toggle = page.getByRole('switch', {name: 'Karaoke'});
+  const expectMode = async enabled => {
+    assert.equal(await toggle.getAttribute('aria-checked'), String(enabled));
+    assert.equal(await toggle.locator('.karaoke-cover-label').isVisible(), !enabled);
+    assert.equal(await toggle.locator('.karaoke-text-label').isVisible(), enabled);
+    const centered = await toggle.locator('.karaoke-switch-track').evaluate(track => {
+      const control = track.getBoundingClientRect();
+      const header = track.closest('.fullscreen-header').getBoundingClientRect();
+      return Math.abs(control.x + control.width / 2 - header.x - header.width / 2) < 1;
+    });
+    assert(centered, 'The switch track should stay centered in the header');
+  };
   const offset = () => page.locator('.karaoke-reel').evaluate(reel => parseFloat(reel.style.getPropertyValue('--lyric-offset')));
   const coverCenter = async () => {
     const {x, width} = await art.boundingBox();
@@ -82,13 +93,13 @@ try {
   await page.getByRole('button', {name: 'Pause', exact: true}).click();
   await page.locator('#progress').fill('0.1');
   await page.locator('.mini-art-button').click();
-  assert.equal(await toggle.getAttribute('aria-checked'), 'false');
+  await expectMode(false);
   assert.deepEqual(requests, []);
   const center = await coverCenter();
 
   await toggle.press('Space');
   await expectLine('First line');
-  assert.equal(await toggle.getAttribute('aria-checked'), 'true');
+  await expectMode(true);
   assert.equal(await page.locator('.karaoke-source').textContent(), 'Test source');
   assert.notEqual(await page.locator('.karaoke-viewport').evaluate(viewport => getComputedStyle(viewport).maskImage), 'none');
   const firstOffset = await offset();
@@ -110,12 +121,15 @@ try {
     await page.setViewportSize({width, height: width === 320 ? 568 : 850});
     const image = await art.boundingBox();
     const region = await panel.boundingBox();
-    assert(image.x + image.width < region.x && region.x + region.width <= width, JSON.stringify({width, image, region}));
+    const gap = region.x - image.x - image.width;
+    assert(gap >= (width > 720 ? 32 : 22) && region.x + region.width <= width, JSON.stringify({width, gap, image, region}));
+    await expectMode(true);
     if (process.env.UI_SCREENSHOT_DIR) await page.screenshot({path: `${process.env.UI_SCREENSHOT_DIR}/karaoke-${width}.png`});
   }
   await page.setViewportSize({width: 1440, height: 1000});
   await toggle.click();
   await panel.waitFor({state: 'hidden'});
+  await expectMode(false);
   await page.waitForFunction(original => {
     const {x, width} = document.querySelector('.listening-art').getBoundingClientRect();
     return Math.abs(x + width / 2 - original) < 1;
