@@ -31,6 +31,7 @@ try {
   const first = {video_id: 'Abcdefghijk', title: 'First song', artist: 'First Artist',
     duration_seconds: duration, cover_link: '/assets/hero.png'};
   const second = {...first, video_id: 'Lmnopqrstuv', title: 'Second song'};
+  const initialRecommendation = {...first, video_id: 'WxYz0123456', title: 'Initial recommendation'};
   const lines = [
     {start: 0, end: 1450, text: 'First line'},
     {start: 1450, end: 2950, text: 'Second line'},
@@ -49,7 +50,10 @@ try {
   await page.route('**/api/v1/**', route => {
     const path = new URL(route.request().url()).pathname;
     if (path.endsWith('/search')) return route.fulfill({json: {items: [first], page: 1, has_more: false}});
-    if (path.endsWith('/recommendations')) return route.fulfill({json: {items: [second]}});
+    if (path.endsWith('/recommendations')) {
+      const {expanded} = route.request().postDataJSON();
+      return route.fulfill({json: {items: [expanded ? second : initialRecommendation]}});
+    }
     if (path.endsWith('/resolve')) return route.fulfill({json: {stream_url: '/karaoke-test.wav', duration_seconds: duration}});
     if (path.endsWith('/lyrics')) {
       const {video_id} = route.request().postDataJSON();

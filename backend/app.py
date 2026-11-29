@@ -188,6 +188,7 @@ async def search_endpoint(body: SearchRequest):
 class VideoRequest(BaseModel):
     model_config = ConfigDict(extra='forbid', strict=True, str_strip_whitespace=True)
     video_id: str = Field(pattern=r'^[A-Za-z0-9_-]{11}$')
+    expanded: bool = False
 
 
 class RecommendationRequest(VideoRequest):
@@ -205,7 +206,7 @@ async def recommendations_endpoint(body: RecommendationRequest):
         return JSONResponse({'items': []}, headers={'Cache-Control': 'no-store'})
     try:
         kind, result = await asyncio.to_thread(
-            run_resolve, None, None, timeout=8, recommendation_request=body.model_dump()
+            run_resolve, None, None, timeout=8, recommendation_request=body.model_dump(exclude_defaults=True)
         )
     finally:
         recommendation_slots.release()
