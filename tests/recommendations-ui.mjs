@@ -196,6 +196,7 @@ try {
     return video_id===found.video_id ? [x1,last] : [];
   }});
 
+  const moreTracks=Array.from({length:8},(_,i)=>track(`Extra${i}`,`Extra Song ${i}`,b.artist));
   await scenario(async ({page,account,calls,quickPlay,nowPlaying,stopped,media,repeat,openQueue,close,queue,next})=>{
     assert.deepEqual(await repeat(),[]);
     await quickPlay(a);
@@ -222,10 +223,18 @@ try {
     await page.reload();
     await page.getByRole('heading',{name:'Made for you'}).waitFor();
     assert.deepEqual(await repeat(),[]);
+    assert.deepEqual(await page.locator('#home-radio h2').allTextContents(),[
+      'On repeat','For you','Artists to explore','Made for you'
+    ]);
+    const recommended=page.locator('#home-tracks');
+    assert.deepEqual(await recommended.locator('.track-title').allTextContents(),
+      [r1,r2,...moreTracks.slice(0,6)].map(song=>song.title));
     assert.deepEqual(await page.locator('.artist-card strong').allTextContents(),[r1.artist]);
     await openQueue();
     assert.deepEqual(await queue(),[]);
     await close();
+    await recommended.getByRole('button',{name:r2.title,exact:true}).click();
+    await nowPlaying(r2);
     await page.locator('.artist-card').getByText(r1.artist).click();
     await page.getByRole('heading',{name:r1.artist}).waitFor();
     const artisticSeed=page.waitForRequest(request=>request.url().endsWith('/recommendations')
@@ -246,7 +255,7 @@ try {
     await next();
     await fallback;
     assert(calls.some(call=>call.video_id===b.video_id));
-  },{recommend:({video_id})=>video_id===b.video_id ? [sameArtist,{...r2,artist:b.artist}] : []});
+  },{recommend:({video_id})=>video_id===b.video_id ? [sameArtist,b,sameArtist,{...r2,artist:b.artist},...moreTracks] : []});
   console.log('Recommendations browser regression passed.');
 } finally {
   await browser.close();

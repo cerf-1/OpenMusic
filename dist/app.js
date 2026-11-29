@@ -115,6 +115,9 @@ function homeRadioContent() {
   return `<section id="home-repeat" class="section recent-section" aria-labelledby="home-repeat-heading">
     ${homeRepeatContent()}
   </section>
+  <section id="home-tracks" class="section recent-section" aria-labelledby="home-tracks-heading">
+    ${homeTracksContent()}
+  </section>
   <div id="home-discovery">${homeDiscoveryContent()}</div>`;
 }
 function homeRepeatContent() {
@@ -123,6 +126,16 @@ function homeRepeatContent() {
   return `<div class="section-heading"><h2 id="home-repeat-heading">On repeat</h2></div>
     ${repeated.length ? `<div class="recent-tracks">${repeated.map((id,i)=>trackRow(id,i)).join('')}</div>` :
       '<p class="search-meta">Songs you play again will appear here.</p>'}`;
+}
+function homeTracksContent() {
+  const heading='<div class="section-heading"><h2 id="home-tracks-heading">For you</h2></div>';
+  if(!homeRadio)return `${heading}<p class="search-meta">Listen to or like songs to get recommendations.</p>`;
+  if(!homeRadio.trackIds)return `${heading}<p class="search-meta" role="status">Finding tracks…</p>`;
+  const repeated=new Set(rankListening(listeningProfile.history || {})
+    .filter(entry=>entry.listens>=2).map(entry=>entry.track.video_id));
+  const ids=homeRadio.trackIds.filter(id=>!repeated.has(tracks[id].video_id)).slice(0,8);
+  return `${heading}${ids.length ? `<div class="recent-tracks">${ids.map((id,i)=>trackRow(id,i)).join('')}</div>` :
+    '<p class="search-meta">No track recommendations available yet.</p>'}`;
 }
 function homeDiscoveryContent() {
   const {albums,discovering,seeds}=homeRadio || {};
@@ -134,7 +147,7 @@ function homeDiscoveryContent() {
     <div class="section-heading"><h2 id="home-artists-heading">Artists to explore</h2></div>
     <div class="artist-grid">${artists.map(artistCard).join('')}</div>
   </section>`:''}
-  ${homeRadio && !artists.length && !albums?.size ? '<p class="search-meta">No recommendations available yet.</p>' : ''}
+  ${homeRadio && !artists.length && !albums?.size ? '<p class="search-meta">No artist or album recommendations available yet.</p>' : ''}
   ${albums?.size?`<section class="section" aria-labelledby="home-albums-heading">
     <div class="section-heading"><h2 id="home-albums-heading">Made for you</h2></div>
     <div class="album-grid">${[...albums.values()].map(albumCard).join('')}</div>
@@ -175,8 +188,10 @@ function syncAlbumPlayback() {
 }
 function renderHomeRadio() {
   const repeat=document.querySelector('#home-repeat');
+  const recommended=document.querySelector('#home-tracks');
   const discovery=document.querySelector('#home-discovery');
   if(repeat)repeat.innerHTML=homeRepeatContent();
+  if(recommended)recommended.innerHTML=homeTracksContent();
   if(discovery)discovery.innerHTML=homeDiscoveryContent();
   refreshFavoriteButtons();
 }
@@ -463,7 +478,7 @@ async function loadHomeRadio() {
   const key=seeds.map(track=>track.video_id).join(',');
   if(homeRadio?.key===key)return;
   homeRadio?.controller.abort();
-  const radio={key,seeds,controller:new AbortController(),artists:new Map(),albums:new Map(),discovering:true};
+  const radio={key,seeds,controller:new AbortController(),trackIds:null,artists:new Map(),albums:new Map(),discovering:true};
   homeRadio=radio;
   renderHomeRadio();
   const signal=radio.controller.signal, batches=[];
@@ -472,7 +487,13 @@ async function loadHomeRadio() {
     if(signal.aborted)return;
   }
   const items=[...new Map(interleave(batches).map(item=>[item.video_id,item])).values()];
-  items.forEach(registerTrack);
+  const seedIds=new Set(seeds.map(track=>track.video_id));
+  radio.trackIds=items.map(registerTrack).filter(id=>!seedIds.has(tracks[id].video_id));
+  const recommended=document.querySelector('#home-tracks');
+  if(recommended){
+    recommended.innerHTML=homeTracksContent();
+    refreshFavoriteButtons();
+  }
   await loadHomeDiscovery(radio,items,signal);
 }
 async function loadHomeDiscovery(radio, items, signal) {
