@@ -14,6 +14,7 @@ const playerMaterial = createPlayerMaterial(document.querySelector('.player'));
 
 const paths = {
   search:'<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/>',
+  vibe:'<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><path d="M12 3v5m0 8v5M3 12h5m8 0h5"/>',
   library:'<path d="M4 4v16M8 4v16M13 5l4-1 4 15-4 1-4-15Z"/>',
   heart:'<path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0l-1 1-1-1a5.5 5.5 0 0 0-7.8 7.8L12 21l8.8-8.6a5.5 5.5 0 0 0 0-7.8Z"/>',
   plus:'<path d="M12 5v14M5 12h14"/>',
@@ -199,7 +200,19 @@ function libraryContent() { return `<section class="library-page"><h1 class="pag
 function likedContent() { const ids=[...state.likes]; return `<section class="library-page"><div class="collection-heading"><div class="large-heart">${icon('heart')}</div><div><p class="modal-eyebrow">YOUR COLLECTION</p><h1>Liked Songs</h1><p>${ids.length} ${trackWord(ids.length)}${state.user?' · Saved for you':''}</p></div></div>${ids.length?`<div class="library-actions"><button class="pill-button primary" data-action="play-liked">${icon('play')}Play liked songs</button></div>${trackTable(ids)}`:`<div class="empty-state"><span>${icon('heart')}</span><h2>Your favorites live here.</h2><p>Like a track to keep it close.</p><button class="pill-button primary" data-action="navigate" data-view="home">Explore music ${icon('arrow')}</button></div>`}</section>`; }
 function trackWord(n) { return n===1?'track':'tracks'; }
 function trackTable(ids) { return `<div class="track-table"><div class="table-labels"><span>#</span><span>TITLE</span><span>TIME</span></div>${ids.map((id,i)=>trackRow(id,i,{table:true})).join('')}</div>`; }
-function navigate(view) { setArtistLocation(null);cancelArtistLoad();artistHistory=[];closeQuickSearch();closeOverlay(false);state.view=view;const templates={home:homeContent,library:libraryContent,liked:likedContent}; content.innerHTML=(templates[view]||homeContent)();document.querySelectorAll('.nav-item,.mobile-nav button').forEach(el=>el.classList.toggle('active',el.dataset.view===(view==='liked'?'library':view)));const labels={home:'SEARCH',library:'LIBRARY',liked:'LIKED SONGS'};document.querySelector('#breadcrumb').innerHTML=`${labels[view]||'SEARCH'}`;window.scrollTo({top:0,behavior:'instant'});refreshFavoriteButtons();if(view==='home')loadHomeRadio(); }
+function myVibeContent() {
+  const sectors=Array.from({length:8},(_,index)=>`
+    <label class="vibe-sector">
+      <input type="radio" name="vibe-sector" aria-label="Sector ${index+1}" />
+      <svg viewBox="0 0 400 400" aria-hidden="true">
+        <path d="M128.9 19.5 A194 194 0 0 1 271.1 19.5 L244.7 86.5 A122 122 0 0 0 155.3 86.5 Z" transform="rotate(${index*45} 200 200)" />
+      </svg>
+    </label>`).join('');
+  return `<section class="my-vibe" aria-label="My Vibe">
+    <div class="vibe-wheel" role="radiogroup" aria-label="Vibe selection">${sectors}</div>
+  </section>`;
+}
+function navigate(view) { setArtistLocation(null);cancelArtistLoad();artistHistory=[];closeQuickSearch();closeOverlay(false);state.view=view;const templates={home:homeContent,library:libraryContent,liked:likedContent,'my-vibe':myVibeContent}; content.innerHTML=(templates[view]||homeContent)();document.querySelectorAll('.nav-item,.mobile-nav button').forEach(el=>el.classList.toggle('active',el.dataset.view===(view==='liked'?'library':view)));const labels={home:'SEARCH',library:'LIBRARY',liked:'LIKED SONGS','my-vibe':'MY VIBE'};document.querySelector('#breadcrumb').innerHTML=`${labels[view]||'SEARCH'}`;window.scrollTo({top:0,behavior:'instant'});refreshFavoriteButtons();if(view==='home')loadHomeRadio(); }
 function updateSidebar() { document.querySelector('#liked-count').textContent=`${state.likes.size} ${trackWord(state.likes.size)}`;document.querySelector('#custom-playlists').innerHTML=state.playlists.map((p,i)=>`<button class="collection-item" data-action="custom-playlist" data-id="${i}"><span class="collection-cover">${icon('music')}</span><span>${esc(p.name)}<small>${p.tracks.length} ${trackWord(p.tracks.length)}</small></span></button>`).join(''); }
 let artistHistory=[], artistController=null, artistHeaderController=null;
 const artistHeaders=new Map();

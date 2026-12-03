@@ -17,12 +17,14 @@
   <link rel="stylesheet" href="./artwork-wave.css?v=2" />
   <link rel="stylesheet" href="./quick-search.css?v=13" />
   <link rel="stylesheet" href="./artists.css?v=9" />
+  <link rel="stylesheet" href="./my-vibe.css?v=2" />
 </head>
 <body>
   <aside class="sidebar" aria-label="Main navigation">
     <button class="wordmark" data-action="navigate" data-view="home" aria-label="OpenMusic, Search"><span class="brand-mark"><i></i><i></i><i></i><i></i></span>openmusic</button>
     <nav class="main-nav">
       <button class="nav-item active" data-action="navigate" data-view="home"><span data-icon="search"></span><span>Search</span></button>
+      <button class="nav-item" data-action="navigate" data-view="my-vibe"><span data-icon="vibe"></span><span>My Vibe</span></button>
       <button class="nav-item" data-action="navigate" data-view="library"><span data-icon="library"></span><span>Your Library</span></button>
     </nav>
     <div class="nav-label collection-label">YOUR LIBRARY<button class="icon-button small" data-action="new-playlist" aria-label="Create playlist"><span data-icon="plus"></span></button></div>
@@ -65,8 +67,12 @@
     <div class="player-tools"><span class="audio-quality" >STEREO</span><div class="volume-control"><button class="icon-button volume-button" data-action="mute" aria-label="Mute"><span data-icon="volume"></span></button><input id="volume" type="range" min="0" max="1" step="0.01" value="0.65" aria-label="Volume" /></div><div class="player-view-controls"><button class="icon-button queue-button" data-action="queue" aria-label="Open queue" aria-expanded="false"><span data-icon="queue"></span></button><button class="icon-button fullscreen-button" data-action="fullscreen" aria-label="Open full screen player"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/></svg></button></div></div>
   </section>
 
-  <nav class="mobile-nav" aria-label="Mobile navigation"><button data-action="navigate" data-view="home" class="active"><span data-icon="search"></span>Search</button><button data-action="navigate" data-view="library"><span data-icon="library"></span>Library</button></nav>
+  <nav class="mobile-nav" aria-label="Mobile navigation">
+    <button data-action="navigate" data-view="home" class="active"><span data-icon="search"></span>Search</button>
+    <button data-action="navigate" data-view="my-vibe"><span data-icon="vibe"></span>My Vibe</button>
+    <button data-action="navigate" data-view="library"><span data-icon="library"></span>Library</button>
+  </nav>
   <div id="overlay-root"></div>
-  <script type="module" src="./app.js?v=58"></script>
+  <script type="module" src="./app.js?v=59"></script>
 </body>
 </html>
