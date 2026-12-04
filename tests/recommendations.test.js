@@ -32,6 +32,8 @@ test('My Vibe combines listening and likes and adds scores for artists in the sa
   assert.deepEqual(artists.slice(0,4).map(({name,seed})=>[name,seed]),[
     ['A',a.video_id],['B',b.video_id],['C',c.video_id],['D',d.video_id]
   ]);
-  const catalog=new Map([['A','Pop'],['B','Rock'],['C','Rock'],['D','Rock'],['E','Jazz']]);
-  assert.deepEqual(vibeGenres(artists,catalog).map(({name})=>name),['Rock','Pop','Jazz']);
+  const catalog=new Map([['A','Dance Pop'],['B','Pop-Rock'],['C','Hard Rock'],['D','Metal'],['E','Jazz']]);
+  const genres=vibeGenres(artists,catalog);
+  assert.deepEqual(genres.map(({name})=>name),['Rock','Pop','Jazz']);
+  assert.deepEqual(genres[0].subgenres,['Pop Rock','Hard Rock','Metal','Classic Rock','Indie Rock']);
 });

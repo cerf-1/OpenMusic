@@ -4,7 +4,7 @@ import { FavoritesClient, favoriteIdentity, favoriteMetadata } from './favorites
 import { createArtworkWave } from './artwork-wave.js?v=9';
 import { AudioEngine, searchTracks, recommendTracks, discoverMusic } from './stream.js?v=13';
 import { discoverySeeds, diversifyByArtist, heardArtists, interleave, rankListening, recordListening } from './recommendations.js';
-import { requestVibe, similarVibeTracks, vibeArtists, vibeGenres, vibeWedges } from './my-vibe.js';
+import { requestVibe, similarVibeTracks, vibeArtists, vibeGenres, vibeWedges } from './my-vibe.js?v=2';
 import { createFullscreenLayout } from './fullscreen.js?v=12';
 import { createPlayerMaterial } from './liquid-glass.js?v=3';
 
@@ -205,25 +205,34 @@ function libraryContent() { return `<section class="library-page"><h1 class="pag
 function likedContent() { const ids=[...state.likes]; return `<section class="library-page"><div class="collection-heading"><div class="large-heart">${icon('heart')}</div><div><p class="modal-eyebrow">YOUR COLLECTION</p><h1>Liked Songs</h1><p>${ids.length} ${trackWord(ids.length)}${state.user?' · Saved for you':''}</p></div></div>${ids.length?`<div class="library-actions"><button class="pill-button primary" data-action="play-liked">${icon('play')}Play liked songs</button></div>${trackTable(ids)}`:`<div class="empty-state"><span>${icon('heart')}</span><h2>Your favorites live here.</h2><p>Like a track to keep it close.</p><button class="pill-button primary" data-action="navigate" data-view="home">Explore music ${icon('arrow')}</button></div>`}</section>`; }
 function trackWord(n) { return n===1?'track':'tracks'; }
 function trackTable(ids) { return `<div class="track-table"><div class="table-labels"><span>#</span><span>TITLE</span><span>TIME</span></div>${ids.map((id,i)=>trackRow(id,i,{table:true})).join('')}</div>`; }
+function vibeSector({path,x,y},index) {
+  const sector=`<label class="vibe-sector">
+    <input type="radio" name="vibe-sector" data-action="play-vibe" data-index="${index}" disabled />
+    <svg viewBox="0 0 400 400" aria-hidden="true">
+      <path d="${path}" />
+      <foreignObject x="${x}" y="${y}" width="84" height="46">
+        <div class="vibe-label"><small></small><span></span></div>
+      </foreignObject>
+    </svg>
+  </label>`;
+  if(index>=4)return sector;
+  return `<div class="vibe-genre" data-index="${index}" style="--vibe-x:${(x+42)/4}%;--vibe-y:${(y+23)/4}%">
+    ${sector}
+    <button class="vibe-subgenre-toggle" type="button" data-action="toggle-vibe-subgenres"
+      aria-controls="vibe-subgenres-${index}" aria-expanded="false" hidden>${icon('down')}</button>
+    <div class="vibe-subgenres" id="vibe-subgenres-${index}" role="group" hidden></div>
+  </div>`;
+}
 function myVibeContent() {
   return `<section class="my-vibe" aria-label="My Vibe">
-    <div class="vibe-wheel" role="radiogroup" aria-label="Vibe selection">
+    <div class="vibe-wheel" role="group" aria-label="Vibe selection">
       <label class="vibe-sector">
         <input type="radio" name="vibe-sector" aria-label="Sector 5" />
         <svg viewBox="0 0 400 400" aria-hidden="true">
           <path d="M128.9 19.5 A194 194 0 0 1 271.1 19.5 L244.7 86.5 A122 122 0 0 0 155.3 86.5 Z" transform="rotate(180 200 200)" />
         </svg>
       </label>
-      ${vibeWedges.map(({path,x,y},index)=>`
-        <label class="vibe-sector">
-          <input type="radio" name="vibe-sector" data-action="play-vibe" data-index="${index}" disabled />
-          <svg viewBox="0 0 400 400" aria-hidden="true">
-            <path d="${path}" />
-            <foreignObject x="${x}" y="${y}" width="84" height="46">
-              <div class="vibe-label"><small></small><span></span></div>
-            </foreignObject>
-          </svg>
-        </label>`).join('')}
+      ${vibeWedges.map(vibeSector).join('')}
     </div>
     <p class="vibe-status" role="status"></p>
   </section>`;
@@ -237,6 +246,41 @@ function stopVibeRequests() {
   vibeGenreError=false;
   vibePlaybackStatus='';
 }
+function setVibeSubgenres(genre, open) {
+  const toggle=genre.querySelector('.vibe-subgenre-toggle');
+  const menu=genre.querySelector('.vibe-subgenres');
+  if(open && toggle.hidden)return;
+  if(open){
+    const previous=content.querySelector('.vibe-genre[data-open]');
+    if(previous && previous!==genre)setVibeSubgenres(previous,false);
+  }
+  if(!open && menu.contains(document.activeElement))toggle.focus();
+  genre.toggleAttribute('data-open',open);
+  toggle.setAttribute('aria-expanded',String(open));
+  menu.hidden=!open;
+}
+function renderVibeSubgenres(genre, choice, activeKey) {
+  const toggle=genre.querySelector('.vibe-subgenre-toggle');
+  const menu=genre.querySelector('.vibe-subgenres');
+  const names=choice?.subgenres || [];
+  const menuKey=JSON.stringify([choice?.key,names]);
+  if(menu.dataset.options!==menuKey){
+    setVibeSubgenres(genre,false);
+    toggle.hidden=!names.length;
+    menu.dataset.options=menuKey;
+    const title=`${choice?.name || 'Genre'} subgenres`;
+    toggle.setAttribute('aria-label',title);
+    menu.setAttribute('aria-label',title);
+    menu.innerHTML=names.map((name,index)=>`<button type="button" data-action="play-vibe-subgenre"
+      data-index="${index}">${esc(name)}</button>`).join('');
+  }
+  [...menu.children].forEach((button,index)=>{
+    button.setAttribute('aria-pressed',String(activeKey===vibeSubgenreKey(choice,names[index])));
+  });
+}
+function vibeSubgenreKey(choice, name) {
+  return `${choice.key}/${artistKey(name)}`;
+}
 function renderMyVibe() {
   if(state.view!=='my-vibe')return;
   const activeKey=vibeRequest?.key || vibeActive;
@@ -247,10 +291,12 @@ function renderMyVibe() {
     const type=index<4?'Genre':'Similar to';
     const label=input.nextElementSibling.querySelector('.vibe-label');
     input.disabled=!choice;
-    input.checked=!!choice && choice.key===activeKey && !wheel.querySelector('input:not([data-action]):checked');
+    input.checked=!!choice && (choice.key===activeKey || activeKey?.startsWith(choice.key+'/')) &&
+      !wheel.querySelector('input:not([data-action]):checked');
     input.setAttribute('aria-label',choice ? (index<4 ? choice.name : `Similar to ${choice.name}`) : `${type} unavailable`);
     label.firstElementChild.textContent=type;
     label.lastElementChild.textContent=choice?.name || '';
+    if(index<4)renderVibeSubgenres(input.closest('.vibe-genre'),choice,activeKey);
   }
   const status=vibePlaybackStatus || (vibeLookup || !listeningReady ? 'Finding your stations…' :
     vibeGenreError ? 'Some genres are unavailable. Reopen My Vibe to retry.' :
@@ -293,8 +339,7 @@ async function refreshMyVibe() {
     }
   }
 }
-async function playVibe(input) {
-  const choice=vibeChoices[Number(input.dataset.index)];
+async function playVibe(choice) {
   if(!choice || vibeRequest?.key===choice.key)return;
   vibeRequest?.controller.abort();
   const controller=new AbortController();
@@ -964,7 +1009,18 @@ function shuffleArtist() {
   playWithRadio(id,[id,...list]);
 }
 const actions={
-  'play-vibe':playVibe,
+  'play-vibe':input=>playVibe(vibeChoices[Number(input.dataset.index)]),
+  'toggle-vibe-subgenres':button=>{
+    setVibeSubgenres(button.closest('.vibe-genre'),button.getAttribute('aria-expanded')==='false');
+  },
+  'play-vibe-subgenre':button=>{
+    const genre=button.closest('.vibe-genre');
+    const choice=vibeChoices[Number(genre.dataset.index)];
+    const name=choice?.subgenres[Number(button.dataset.index)];
+    if(!name)return;
+    setVibeSubgenres(genre,false);
+    playVibe({name,key:vibeSubgenreKey(choice,name)});
+  },
   'open-artist':el=>{
     const {name,browseId}=el.tagName==='A' ? artistLinkTarget(el.hash) :
       {name:el.dataset.artist,browseId:artistBrowseId(el.dataset.browseId)};
@@ -1041,7 +1097,31 @@ const actions={
 function setVolume(value) {state.volume=value;engine.setVolume(value);for(const input of document.querySelectorAll('#volume,#full-volume')){input.value=value;input.style.setProperty('--fill',`${value*100}%`);}const button=document.querySelector('.volume-button');button.innerHTML=icon(value===0?'muted':'volume');button.setAttribute('aria-label',value===0?'Unmute':'Mute');miniWave?.wake();coverWave?.wake();syncFullscreen();}
 document.addEventListener('click',event=>{const el=event.target.closest('[data-action]');if(el){const action=actions[el.dataset.action];if(action){if(el.tagName==='A'){if(event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;event.preventDefault();}action(el);}}else if(event.target.hasAttribute('data-backdrop'))closeOverlay();});
 document.addEventListener('change',event=>{
-  if(event.target.matches('[data-action="play-vibe"]:checked'))playVibe(event.target);
+  if(event.target.matches('[data-action="play-vibe"]:checked'))actions['play-vibe'](event.target);
+});
+content.addEventListener('pointerover',event=>{
+  const genre=event.target.closest('.vibe-genre');
+  if(event.pointerType==='mouse' && genre && !genre.contains(event.relatedTarget))setVibeSubgenres(genre,true);
+});
+content.addEventListener('pointerout',event=>{
+  const genre=event.target.closest('.vibe-genre[data-open]');
+  if(event.pointerType==='mouse' && genre && !genre.contains(event.relatedTarget) &&
+      !genre.querySelector('.vibe-subgenres').contains(document.activeElement))setVibeSubgenres(genre,false);
+});
+content.addEventListener('focusout',event=>{
+  const genre=event.target.closest('.vibe-genre[data-open]');
+  if(genre && event.relatedTarget && !genre.contains(event.relatedTarget) && !genre.matches(':hover')){
+    setVibeSubgenres(genre,false);
+  }
+});
+document.addEventListener('pointerdown',event=>{
+  const genre=content.querySelector('.vibe-genre[data-open]');
+  if(genre && !genre.contains(event.target))setVibeSubgenres(genre,false);
+});
+document.addEventListener('keydown',event=>{
+  if(event.key!=='Escape' || state.overlay || !quickPanel.hidden)return;
+  const genre=content.querySelector('.vibe-genre[data-open]');
+  if(genre)setVibeSubgenres(genre,false);
 });
 document.addEventListener('input',event=>{const el=event.target;if(el.id==='progress'||el.id==='full-progress')seek(Number(el.value));if(el.id==='volume'||el.id==='full-volume')setVolume(Number(el.value));});
 document.addEventListener('submit',event=>{if(event.target.id!=='playlist-form')return;event.preventDefault();const input=document.querySelector('#playlist-name');const name=input.value.trim();if(!name){input.focus();return;}state.playlists.push({name,tracks:state.current===null?[]:[state.current]});persist();confirmRadioTrack(state.current);updateSidebar();if(state.view==='library')content.innerHTML=libraryContent();customPlaylist(state.playlists.length-1);toast(`“${name}” created`);});

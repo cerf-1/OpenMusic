@@ -24,8 +24,8 @@ const similarId='UC'+'a'.repeat(22);
 const sameArtist={...r1,artist_credits:[{name:r1.artist,browse_id:similarId}],album:{id:'MPREb_test',title:'A Release'}};
 const release={...sameArtist.album,cover_link:r1.cover_link,artist_credits:sameArtist.artist_credits,tracks:[sameArtist,r2]};
 
-async function scenario(run, {recommend, user=null, likes=[], genres={}, genreTracks={}}) {
-  const page=await browser.newPage({viewport:{width:1440,height:900}});
+async function scenario(run, {recommend, user=null, likes=[], genres={}, genreTracks={}, touch=false}) {
+  const page=await browser.newPage({viewport:touch?{width:390,height:844}:{width:1440,height:900},hasTouch:touch});
   page.setDefaultTimeout(6000);
   const calls=[],errors=[];
   const account={user,likes};
@@ -271,7 +271,7 @@ try {
     const wedge=(name)=>wing(name).locator('..').locator('path');
     await wing('Rock').waitFor();
     assert.equal(await page.getByRole('radio').count(),9);
-    for(const name of ['Rock','Jazz','Dance','Pop',...vibeLikes.map(song=>`Similar to ${song.artist}`)]){
+    for(const name of ['Rock','Jazz','Electronic','Pop',...vibeLikes.map(song=>`Similar to ${song.artist}`)]){
       assert.equal(await wing(name).isEnabled(),true);
     }
     assert.equal(await wedge('Sector 5').getAttribute('transform'),'rotate(180 200 200)');
@@ -284,18 +284,43 @@ try {
     await waitQueue(r1,r3,r2);
     await close();
     assert(calls.some(call=>call.video_id===a.video_id && call.expanded));
-    const rock=wing('Rock');
-    await rock.focus();
-    await page.keyboard.press('Space');
+    const rockSubgenres=page.getByRole('group',{name:'Rock subgenres'});
+    await wedge('Rock').hover();
+    const hardRock=rockSubgenres.getByRole('button',{name:'Hard Rock',exact:true});
+    const popRock=rockSubgenres.getByRole('button',{name:'Pop Rock',exact:true});
+    await popRock.waitFor();
+    const target=await hardRock.boundingBox();
+    await page.mouse.move(target.x+target.width/2,target.y+target.height/2,{steps:10});
+    await hardRock.click();
+    await nowPlaying(x3);
+    await wedge('Rock').click();
     await nowPlaying(x1);
     await openQueue();
     await waitQueue(x1,x2);
+    await close();
+    await page.mouse.move(0,0);
+    const toggle=page.getByRole('button',{name:'Rock subgenres'});
+    await toggle.focus();
+    await page.keyboard.press('Enter');
+    await popRock.waitFor();
+    await page.keyboard.press('Escape');
+    assert.equal(await toggle.getAttribute('aria-expanded'),'false');
   },{
     user:{id:3,name:'Vibe listener'},
-    likes:vibeLikes.map(song=>({...song,source:'youtube',source_id:song.video_id})),
-    genres:{[a.artist]:'Rock',[b.artist]:'Jazz',[manual.artist]:'Dance',[found.artist]:'Pop'},
-    genreTracks:{Rock:[x1,x2]},
+    likes:[...vibeLikes,old].map(song=>({...song,source:'youtube',source_id:song.video_id})),
+    genres:{[a.artist]:'Hard Rock',[b.artist]:'Jazz',[manual.artist]:'Dance',[found.artist]:'Pop',[old.artist]:'Pop-Rock'},
+    genreTracks:{Rock:[x1,x2],'Hard Rock':[x3,x4]},
     recommend:({expanded})=>expanded?[a,r1,r2,r3]:[]
+  });
+  await scenario(async ({page,nowPlaying})=>{
+    await page.locator('.mobile-nav [data-view="my-vibe"]').tap();
+    await page.getByRole('button',{name:'Rock subgenres'}).tap();
+    await page.getByRole('button',{name:'Pop Rock',exact:true}).tap();
+    await nowPlaying(x4);
+  },{
+    touch:true,user:{id:4,name:'Touch listener'},recommend:()=>[],
+    likes:[{...a,source:'youtube',source_id:a.video_id}],
+    genres:{[a.artist]:'Rock'},genreTracks:{'Pop Rock':[x4]}
   });
   console.log('Recommendations browser regression passed.');
 } finally {

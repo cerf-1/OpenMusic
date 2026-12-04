@@ -1,6 +1,46 @@
 import { artistCredits, artistKey } from './artists.js?v=2';
 import { API_BASE } from './config.js';
 
+const genreFamilies = [
+  {name:'Hip-Hop', match:/\b(hip hop|rap|trap|drill)\b/, aliases:['hip hop rap', 'rap'],
+    subgenres:['Old School Hip-Hop','Conscious Hip-Hop','Trap','Drill','Alternative Hip-Hop']},
+  {name:'Rock', match:/\b(rock|metal|punk|grunge|shoegaze)\b|^(alternative|adult alternative)$/,
+    subgenres:['Hard Rock','Pop Rock','Classic Rock','Indie Rock','Metal']},
+  {name:'Electronic', match:/\b(electronic|dance|edm|house|techno|trance|dubstep|ambient|drum and bass)\b/,
+    aliases:['dance', 'edm'], subgenres:['House','Techno','Trance','Drum and Bass','Ambient']},
+  {name:'R&B & Soul', match:/\b(r b|rhythm and blues|soul|funk|motown)\b/,
+    aliases:['r b soul', 'r b'], subgenres:['Contemporary R&B','Neo-Soul','Funk','Motown','Classic Soul']},
+  {name:'Pop', match:/\bpop\b/, subgenres:['Dance Pop','Synth-Pop','Indie Pop','K-Pop','Teen Pop']},
+  {name:'Jazz', match:/\b(jazz|bebop|swing|fusion)\b/,
+    subgenres:['Bebop','Smooth Jazz','Swing','Jazz Fusion','Vocal Jazz']},
+  {name:'Blues', match:/\bblues\b/, subgenres:['Delta Blues','Chicago Blues','Electric Blues','Acoustic Blues']},
+  {name:'Classical', match:/\b(classical|baroque|chamber music|opera)\b/,
+    subgenres:['Baroque','Romantic Classical','Chamber Music','Opera','Contemporary Classical']},
+  {name:'Country', match:/\b(country|bluegrass|honky tonk)\b/,
+    subgenres:['Classic Country','Country Pop','Bluegrass','Outlaw Country','Alt-Country']},
+  {name:'Folk', match:/\b(folk|americana|celtic)\b/,
+    subgenres:['Traditional Folk','Indie Folk','Americana','Celtic Folk']},
+  {name:'Latin', match:/\b(latin|latino|reggaeton|salsa|bachata|merengue|regional mexicano)\b/,
+    aliases:['latino'], subgenres:['Latin Pop','Reggaeton','Salsa','Bachata','Regional Mexican']},
+  {name:'Reggae', match:/\b(reggae|dub|ska|dancehall)\b/,
+    subgenres:['Roots Reggae','Dub','Ska','Dancehall']},
+  {name:'World', match:/\b(world|african|afrobeats|brazilian|flamenco|samba|fado|bossa nova)\b/,
+    subgenres:['Afrobeats','Bossa Nova','Samba','Flamenco','Fado']},
+  {name:'Indian', match:/\b(indian|bollywood|punjabi|hindustani|carnatic)\b/,
+    subgenres:['Bollywood','Punjabi Pop','Hindustani Classical','Carnatic Music']},
+  {name:'Soundtracks', match:/\b(soundtrack|soundtracks|musicals|film score)\b/,
+    aliases:['soundtrack'], subgenres:['Film Scores','Video Game Soundtracks','Broadway Musicals','TV Soundtracks']},
+  {name:'Christian & Gospel', match:/\b(christian|gospel|worship)\b/,
+    aliases:['christian', 'gospel'], subgenres:['Contemporary Christian','Christian Rock','Traditional Gospel','Worship']},
+  {name:'New Age', match:/\b(new age|meditation|healing)\b/,
+    subgenres:['Meditation Music','Nature Sounds','Relaxation Music','New Age Piano']}
+];
+
+const genreKey = name => artistKey(name).normalize('NFD').replace(/\p{M}/gu,'')
+  .replace(/[^\p{L}\p{N}]+/gu,' ').trim();
+const knownGenres = new Map(genreFamilies.flatMap(family=>
+  [family.name,...(family.aliases || []),...family.subgenres].map(name=>[genreKey(name),family])));
+
 export function vibeArtists(ranked, liked) {
   const songs = new Map(ranked.map(({track, score}) => [track.video_id, {track, score}]));
   for (const track of liked) {
@@ -26,12 +66,30 @@ export function vibeArtists(ranked, liked) {
 export function vibeGenres(artists, catalog) {
   const genres = new Map();
   for (const artist of artists) {
-    const name = catalog.get(artist.name);
-    if (!name) continue;
-    const key = artistKey(name);
-    genres.set(key, {name, score:artist.score + (genres.get(key)?.score || 0)});
+    const catalogGenre = catalog.get(artist.name);
+    if (!catalogGenre) continue;
+    const variantKey = genreKey(catalogGenre);
+    const family = knownGenres.get(variantKey) || genreFamilies.find(({match})=>match.test(variantKey));
+    const name = family?.name || catalogGenre;
+    const key = genreKey(name);
+    if (!genres.has(key)) genres.set(key, {name, score:0, variants:new Map(), family});
+    const genre = genres.get(key);
+    genre.score += artist.score;
+    if (variantKey===key || family?.aliases?.includes(variantKey)) continue;
+    const variant = genre.variants.get(variantKey);
+    const variantName = family?.subgenres.find(name=>genreKey(name)===variantKey) || catalogGenre;
+    genre.variants.set(variantKey, {name:variantName, score:(variant?.score || 0) + artist.score});
   }
-  return [...genres.values()].sort((a,b) => b.score - a.score).slice(0,4);
+  return [...genres.values()].sort((a,b) => b.score - a.score).slice(0,4).map(({name,score,variants,family})=>{
+    const favorites = [...variants.values()].sort((a,b) => b.score - a.score).map(variant=>variant.name);
+    const options = [...favorites,...(family?.subgenres || [])];
+    const unique = new Map();
+    for (const option of options) {
+      const key = genreKey(option);
+      if (!unique.has(key)) unique.set(key,option);
+    }
+    return {name, score, subgenres:[...unique.values()].slice(0,5)};
+  });
 }
 
 export function similarVibeTracks(items, artist) {
