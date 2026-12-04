@@ -291,6 +291,13 @@ try {
     const popRock=rockSubgenres.getByRole('button',{name:'Pop Rock',exact:true});
     await popRock.waitFor();
     assert.equal(await rockSubgenres.getByRole('button',{name:'Hard Rock',exact:true}).isVisible(),true);
+    assert.equal(await rockSubgenres.locator('foreignObject').evaluateAll(labels=>labels.every(label=>{
+      const {a,b,c,d}=label.getCTM();
+      return a>0 && d>0 && b===0 && c===0;
+    })),true);
+    const longLabel=rockSubgenres.getByRole('button',{name:'Progressive Gothic Metal'}).locator('.vibe-label span');
+    const height=await longLabel.evaluate(label=>({text:label.scrollHeight,box:label.clientHeight}));
+    assert(height.text<=height.box+1,JSON.stringify(height));
     const main=await page.locator('.vibe-main-ring').boundingBox();
     const outer=await ring.boundingBox();
     assert(outer.width>main.width);
@@ -335,8 +342,9 @@ try {
     assert.equal(await ring.isVisible(),false);
   },{
     user:{id:3,name:'Vibe listener'},
-    likes:[...vibeLikes,old].map(song=>({...song,source:'youtube',source_id:song.video_id})),
-    genres:{[a.artist]:'Hard Rock',[b.artist]:'Jazz',[manual.artist]:'Dance',[found.artist]:'Pop',[old.artist]:'Pop-Rock'},
+    likes:[...vibeLikes,old,r4].map(song=>({...song,source:'youtube',source_id:song.video_id})),
+    genres:{[a.artist]:'Hard Rock',[b.artist]:'Jazz',[manual.artist]:'Dance',[found.artist]:'Pop',
+      [old.artist]:'Pop-Rock',[r4.artist]:'Progressive Gothic Metal'},
     genreTracks:{Rock:[x1,x2],'Pop Rock':[x3,x4]},
     recommend:({expanded})=>expanded?[a,r1,r2,r3]:[]
   });

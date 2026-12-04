@@ -141,8 +141,6 @@ export function subgenreWedges(genreIndex, count) {
   return Array.from({length:count}, (_,index) => {
     const angle = sectorCenter(genreIndex) + (index - (count - 1) / 2) * (subgenreWidth + subgenreGap);
     const [x,y] = point(subgenreMidpoint,angle);
-    // Keep each label tangent to the ring with the text right side up.
-    const rotation = (angle + 90) % 180 - 90;
-    return {x,y,rotation,path:arcSector(angle-subgenreWidth/2,angle+subgenreWidth/2,subgenreInner,subgenreOuter)};
+    return {x,y,path:arcSector(angle-subgenreWidth/2,angle+subgenreWidth/2,subgenreInner,subgenreOuter)};
   });
 }

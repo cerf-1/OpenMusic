@@ -71,7 +71,7 @@
 }
 
 .vibe-subgenre .vibe-label span {
-  font-size: 14px;
+  -webkit-line-clamp: 3;
 }
 
 .vibe-sector input {
