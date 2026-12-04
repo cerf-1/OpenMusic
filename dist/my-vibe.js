@@ -111,17 +111,30 @@ export async function requestVibe(path, body, signal) {
 }
 
 const sectorWidth = 315 / 8;
+const sectorCenter = index => 202.5 + (index + .5) * sectorWidth;
 const point = (radius, angle) => {
   const radians = angle * Math.PI / 180;
   return [200 + radius * Math.sin(radians), 200 - radius * Math.cos(radians)];
 };
+const arcSector = (start, end, inner, outer) =>
+  `M${point(outer,start)} A${outer} ${outer} 0 0 1 ${point(outer,end)} L${point(inner,end)} A${inner} ${inner} 0 0 0 ${point(inner,start)} Z`;
 
 export const vibeWedges = Array.from({length:8}, (_,index) => {
-  const start = 202.5 + index * sectorWidth;
-  const end = start + sectorWidth;
-  const [x,y] = point(157, (start + end) / 2);
+  const angle = sectorCenter(index);
+  const [x,y] = point(157, angle);
   return {
     x:x - 42, y:y - 23,
-    path:`M${point(194,start)} A194 194 0 0 1 ${point(194,end)} L${point(122,end)} A122 122 0 0 0 ${point(122,start)} Z`
+    path:arcSector(angle-sectorWidth/2,angle+sectorWidth/2,122,194)
   };
 });
+
+export function subgenreWedges(genreIndex, count) {
+  const width = 360 / count;
+  return Array.from({length:count}, (_,index) => {
+    const angle = sectorCenter(genreIndex) + index * width;
+    const [x,y] = point(227.5,angle);
+    // Keep each label tangent to the ring with the text right side up.
+    const rotation = (angle + 90) % 180 - 90;
+    return {x,y,rotation,path:arcSector(angle-width/2+1,angle+width/2-1,201,254)};
+  });
+}

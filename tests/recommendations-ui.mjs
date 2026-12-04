@@ -284,14 +284,21 @@ try {
     await waitQueue(r1,r3,r2);
     await close();
     assert(calls.some(call=>call.video_id===a.video_id && call.expanded));
+    const ring=page.locator('.vibe-outer-ring');
+    assert.equal(await ring.isVisible(),false);
     const rockSubgenres=page.getByRole('group',{name:'Rock subgenres'});
     await wedge('Rock').hover();
-    const hardRock=rockSubgenres.getByRole('button',{name:'Hard Rock',exact:true});
     const popRock=rockSubgenres.getByRole('button',{name:'Pop Rock',exact:true});
     await popRock.waitFor();
-    const target=await hardRock.boundingBox();
-    await page.mouse.move(target.x+target.width/2,target.y+target.height/2,{steps:10});
-    await hardRock.click();
+    assert.equal(await rockSubgenres.getByRole('button',{name:'Hard Rock',exact:true}).isVisible(),true);
+    const main=await page.locator('.vibe-main-ring').boundingBox();
+    const outer=await ring.boundingBox();
+    assert(outer.width>main.width);
+    const target=await popRock.locator('foreignObject').boundingBox();
+    const x=target.x+target.width/2, y=target.y+target.height/2;
+    assert(Math.hypot(x-(main.x+main.width/2),y-(main.y+main.height/2))>main.width/2);
+    await page.mouse.move(x,y,{steps:10});
+    await page.mouse.click(x,y);
     await nowPlaying(x3);
     await wedge('Rock').click();
     await nowPlaying(x1);
@@ -299,23 +306,32 @@ try {
     await waitQueue(x1,x2);
     await close();
     await page.mouse.move(0,0);
+    assert.equal(await ring.isVisible(),false);
+    await wedge('Rock').hover();
+    await popRock.waitFor();
+    await wedge('Jazz').hover();
+    await page.getByRole('group',{name:'Jazz subgenres'}).getByRole('button',{name:'Bebop',exact:true}).waitFor();
+    await page.mouse.move(0,0);
     const toggle=page.getByRole('button',{name:'Rock subgenres'});
     await toggle.focus();
     await page.keyboard.press('Enter');
     await popRock.waitFor();
     await page.keyboard.press('Escape');
     assert.equal(await toggle.getAttribute('aria-expanded'),'false');
+    assert.equal(await ring.isVisible(),false);
   },{
     user:{id:3,name:'Vibe listener'},
     likes:[...vibeLikes,old].map(song=>({...song,source:'youtube',source_id:song.video_id})),
     genres:{[a.artist]:'Hard Rock',[b.artist]:'Jazz',[manual.artist]:'Dance',[found.artist]:'Pop',[old.artist]:'Pop-Rock'},
-    genreTracks:{Rock:[x1,x2],'Hard Rock':[x3,x4]},
+    genreTracks:{Rock:[x1,x2],'Pop Rock':[x3,x4]},
     recommend:({expanded})=>expanded?[a,r1,r2,r3]:[]
   });
   await scenario(async ({page,nowPlaying})=>{
     await page.locator('.mobile-nav [data-view="my-vibe"]').tap();
     await page.getByRole('button',{name:'Rock subgenres'}).tap();
-    await page.getByRole('button',{name:'Pop Rock',exact:true}).tap();
+    const label=page.getByRole('button',{name:'Pop Rock',exact:true}).locator('foreignObject');
+    const {x,y,width,height}=await label.boundingBox();
+    await page.touchscreen.tap(x+width/2,y+height/2);
     await nowPlaying(x4);
   },{
     touch:true,user:{id:4,name:'Touch listener'},recommend:()=>[],
