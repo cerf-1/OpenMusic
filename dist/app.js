@@ -4,7 +4,7 @@ import { FavoritesClient, favoriteIdentity, favoriteMetadata } from './favorites
 import { createArtworkWave } from './artwork-wave.js?v=9';
 import { AudioEngine, searchTracks, recommendTracks, discoverMusic } from './stream.js?v=13';
 import { discoverySeeds, diversifyByArtist, heardArtists, interleave, rankListening, recordListening } from './recommendations.js';
-import { requestVibe, similarVibeTracks, subgenreWedges, vibeArtists, vibeGenres, vibeWedges } from './my-vibe.js?v=3';
+import { requestVibe, similarVibeTracks, subgenreWedges, vibeArtists, vibeGenres, vibeWedges } from './my-vibe.js?v=4';
 import { createFullscreenLayout } from './fullscreen.js?v=12';
 import { createPlayerMaterial } from './liquid-glass.js?v=3';
 
@@ -279,9 +279,9 @@ function renderVibeOuterRing(wheel) {
     ring.innerHTML=subgenreWedges(genreIndex,names.length).map(({x,y,rotation,path},index)=>`
       <button class="vibe-subgenre" type="button" data-action="play-vibe-subgenre"
         data-index="${index}" aria-label="${esc(names[index])}">
-        <svg viewBox="-62 -62 524 524" aria-hidden="true">
+        <svg viewBox="-80 -80 560 560" aria-hidden="true">
           <path d="${path}" />
-          <foreignObject x="${x-84}" y="${y-19}" width="168" height="38" transform="rotate(${rotation} ${x} ${y})">
+          <foreignObject x="${x-47}" y="${y-24}" width="94" height="48" transform="rotate(${rotation} ${x} ${y})">
             <div class="vibe-label"><span>${esc(names[index])}</span></div>
           </foreignObject>
         </svg>

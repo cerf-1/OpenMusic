@@ -294,6 +294,20 @@ try {
     const main=await page.locator('.vibe-main-ring').boundingBox();
     const outer=await ring.boundingBox();
     assert(outer.width>main.width);
+    const coverage=await ring.evaluate(element=>{
+      const matrix=element.querySelector('svg').getScreenCTM();
+      const hitsSubgenre=(degrees,radius)=>{
+        const angle=degrees*Math.PI/180;
+        const point=new DOMPoint(200+radius*Math.sin(angle),200-radius*Math.cos(angle)).matrixTransform(matrix);
+        return !!document.elementFromPoint(point.x,point.y)?.closest('.vibe-subgenre');
+      };
+      return [
+        hitsSubgenre(222.1875,203), hitsSubgenre(222.1875,271),
+        hitsSubgenre(222.1875,198), hitsSubgenre(222.1875,276),
+        hitsSubgenre(42.1875,237)
+      ];
+    });
+    assert.deepEqual(coverage,[true,true,false,false,false]);
     const target=await popRock.locator('foreignObject').boundingBox();
     const x=target.x+target.width/2, y=target.y+target.height/2;
     assert(Math.hypot(x-(main.x+main.width/2),y-(main.y+main.height/2))>main.width/2);

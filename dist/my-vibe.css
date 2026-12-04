@@ -14,7 +14,7 @@
 
 .vibe-main-ring {
   position: absolute;
-  inset: 11.8321%;
+  inset: calc(100% * 80 / 560);
   pointer-events: none;
 }
 
@@ -71,7 +71,7 @@
 }
 
 .vibe-subgenre .vibe-label span {
-  font-size: 16px;
+  font-size: 14px;
 }
 
 .vibe-sector input {
