@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {discoverySeeds, diversifyByArtist, heardArtists, rankListening, recordListening} from '../dist/recommendations.js';
+import {vibeArtists, vibeGenres} from '../dist/my-vibe.js';
 
 const track = (index, artist) => ({video_id:`T${String(index).padStart(10,'0')}`, title:`Track ${index}`, artist});
 const [a, a2, b, c, d, e] = [track(1,'A'),track(2,'A'),track(3,'B'),track(4,'C'),track(5,'D'),track(6,'E')];
@@ -21,4 +22,16 @@ test('discovery rotates distinct seed artists and recovery spreads consecutive t
   assert.deepEqual(discoverySeeds([a,a2,b,c,d,e],0),[a,b,c]);
   assert.deepEqual(discoverySeeds([a,a2,b,c,d,e],1),[b,c,d]);
   assert.deepEqual(diversifyByArtist([a,a2,b,c,d]),[a,b,c,d,a2]);
+});
+
+test('My Vibe combines listening and likes and adds scores for artists in the same genre', () => {
+  let history=recordListening({},a,today-day);
+  history=recordListening(history,a,today);
+  history=recordListening(history,b,today);
+  const artists=vibeArtists(rankListening(history,today),[a2,c,d,e]);
+  assert.deepEqual(artists.slice(0,4).map(({name,seed})=>[name,seed]),[
+    ['A',a.video_id],['B',b.video_id],['C',c.video_id],['D',d.video_id]
+  ]);
+  const catalog=new Map([['A','Pop'],['B','Rock'],['C','Rock'],['D','Rock'],['E','Jazz']]);
+  assert.deepEqual(vibeGenres(artists,catalog).map(({name})=>name),['Rock','Pop','Jazz']);
 });

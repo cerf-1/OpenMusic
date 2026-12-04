@@ -4,6 +4,7 @@ import { FavoritesClient, favoriteIdentity, favoriteMetadata } from './favorites
 import { createArtworkWave } from './artwork-wave.js?v=9';
 import { AudioEngine, searchTracks, recommendTracks, discoverMusic } from './stream.js?v=13';
 import { discoverySeeds, diversifyByArtist, heardArtists, interleave, rankListening, recordListening } from './recommendations.js';
+import { requestVibe, similarVibeTracks, vibeArtists, vibeGenres, vibeWedges } from './my-vibe.js';
 import { createFullscreenLayout } from './fullscreen.js?v=12';
 import { createPlayerMaterial } from './liquid-glass.js?v=3';
 
@@ -53,6 +54,10 @@ let station = null, homeRadio = null;
 let listeningKey = 'openmusic-listening-v1:guest';
 let listeningProfile = readSaved(listeningKey, {});
 let listeningReady = false, discoveryRotation = null, activeListen = null;
+const vibeCatalog = new Map();
+const vibeLookedUp = new Set();
+let vibeChoices = [], vibeLookup = null, vibeGenreError = false;
+let vibeRequest = null, vibeActive = null, vibePlaybackStatus = '';
 
 const engine = new AudioEngine(trackEnded, message => {
   sampleListening();
@@ -201,18 +206,119 @@ function likedContent() { const ids=[...state.likes]; return `<section class="li
 function trackWord(n) { return n===1?'track':'tracks'; }
 function trackTable(ids) { return `<div class="track-table"><div class="table-labels"><span>#</span><span>TITLE</span><span>TIME</span></div>${ids.map((id,i)=>trackRow(id,i,{table:true})).join('')}</div>`; }
 function myVibeContent() {
-  const sectors=Array.from({length:8},(_,index)=>`
-    <label class="vibe-sector">
-      <input type="radio" name="vibe-sector" aria-label="Sector ${index+1}" />
-      <svg viewBox="0 0 400 400" aria-hidden="true">
-        <path d="M128.9 19.5 A194 194 0 0 1 271.1 19.5 L244.7 86.5 A122 122 0 0 0 155.3 86.5 Z" transform="rotate(${index*45} 200 200)" />
-      </svg>
-    </label>`).join('');
   return `<section class="my-vibe" aria-label="My Vibe">
-    <div class="vibe-wheel" role="radiogroup" aria-label="Vibe selection">${sectors}</div>
+    <div class="vibe-wheel" role="radiogroup" aria-label="Vibe selection">
+      <label class="vibe-sector">
+        <input type="radio" name="vibe-sector" aria-label="Sector 5" />
+        <svg viewBox="0 0 400 400" aria-hidden="true">
+          <path d="M128.9 19.5 A194 194 0 0 1 271.1 19.5 L244.7 86.5 A122 122 0 0 0 155.3 86.5 Z" transform="rotate(180 200 200)" />
+        </svg>
+      </label>
+      ${vibeWedges.map(({path,x,y},index)=>`
+        <label class="vibe-sector">
+          <input type="radio" name="vibe-sector" data-action="play-vibe" data-index="${index}" disabled />
+          <svg viewBox="0 0 400 400" aria-hidden="true">
+            <path d="${path}" />
+            <foreignObject x="${x}" y="${y}" width="84" height="46">
+              <div class="vibe-label"><small></small><span></span></div>
+            </foreignObject>
+          </svg>
+        </label>`).join('')}
+    </div>
+    <p class="vibe-status" role="status"></p>
   </section>`;
 }
-function navigate(view) { setArtistLocation(null);cancelArtistLoad();artistHistory=[];closeQuickSearch();closeOverlay(false);state.view=view;const templates={home:homeContent,library:libraryContent,liked:likedContent,'my-vibe':myVibeContent}; content.innerHTML=(templates[view]||homeContent)();document.querySelectorAll('.nav-item,.mobile-nav button').forEach(el=>el.classList.toggle('active',el.dataset.view===(view==='liked'?'library':view)));const labels={home:'SEARCH',library:'LIBRARY',liked:'LIKED SONGS','my-vibe':'MY VIBE'};document.querySelector('#breadcrumb').innerHTML=`${labels[view]||'SEARCH'}`;window.scrollTo({top:0,behavior:'instant'});refreshFavoriteButtons();if(view==='home')loadHomeRadio(); }
+function stopVibeRequests() {
+  vibeLookup?.abort();
+  vibeRequest?.controller.abort();
+  vibeLookup=null;
+  vibeRequest=null;
+  vibeLookedUp.clear();
+  vibeGenreError=false;
+  vibePlaybackStatus='';
+}
+function renderMyVibe() {
+  if(state.view!=='my-vibe')return;
+  const activeKey=vibeRequest?.key || vibeActive;
+  const wheel=content.querySelector('.vibe-wheel');
+  for(const input of wheel.querySelectorAll('[data-action="play-vibe"]')){
+    const index=Number(input.dataset.index);
+    const choice=vibeChoices[index];
+    const type=index<4?'Genre':'Similar to';
+    const label=input.nextElementSibling.querySelector('.vibe-label');
+    input.disabled=!choice;
+    input.checked=!!choice && choice.key===activeKey && !wheel.querySelector('input:not([data-action]):checked');
+    input.setAttribute('aria-label',choice ? (index<4 ? choice.name : `Similar to ${choice.name}`) : `${type} unavailable`);
+    label.firstElementChild.textContent=type;
+    label.lastElementChild.textContent=choice?.name || '';
+  }
+  const status=vibePlaybackStatus || (vibeLookup || !listeningReady ? 'Finding your stations…' :
+    vibeGenreError ? 'Some genres are unavailable. Reopen My Vibe to retry.' :
+    vibeChoices.filter(Boolean).length<8 ? 'Listen to or like more music to fill your wheel.' : '');
+  const message=content.querySelector('.vibe-status');
+  if(message.textContent!==status)message.textContent=status;
+}
+async function refreshMyVibe() {
+  if(state.view!=='my-vibe')return;
+  const artists=vibeArtists(rankListening(listeningProfile.history || {}),[...state.likes].map(id=>tracks[id]));
+  const genres=vibeGenres(artists,vibeCatalog);
+  vibeChoices=Array.from({length:8},(_,index)=>{
+    const entry=index<4 ? genres[index] : artists[index-4];
+    return entry && {...entry, key:(index<4?'genre:':'similar:')+artistKey(entry.name)};
+  });
+  const names=artists.slice(0,genres.length===4?12:24)
+    .filter(({name})=>name.length<=300 && !vibeCatalog.has(name) && !vibeLookedUp.has(name))
+    .slice(0,12).map(artist=>artist.name);
+  if(!listeningReady || !names.length || vibeLookup){
+    renderMyVibe();
+    return;
+  }
+  for(const name of names)vibeLookedUp.add(name);
+  const controller=new AbortController();
+  vibeLookup=controller;
+  renderMyVibe();
+  try {
+    const {genres}=await requestVibe('genres',{artists:names},controller.signal);
+    if(controller.signal.aborted)return;
+    for(const name of names){
+      if(Object.hasOwn(genres,name))vibeCatalog.set(name,genres[name]);
+      else vibeGenreError=true;
+    }
+  } catch {
+    if(!controller.signal.aborted)vibeGenreError=true;
+  } finally {
+    if(vibeLookup===controller){
+      vibeLookup=null;
+      refreshMyVibe();
+    }
+  }
+}
+async function playVibe(input) {
+  const choice=vibeChoices[Number(input.dataset.index)];
+  if(!choice || vibeRequest?.key===choice.key)return;
+  vibeRequest?.controller.abort();
+  const controller=new AbortController();
+  vibeRequest={key:choice.key,controller};
+  vibePlaybackStatus='Loading station…';
+  renderMyVibe();
+  let items=[];
+  try {
+    if(choice.seed){
+      const suggestions=await recommendTracks(choice.seed,controller.signal,{expanded:true});
+      items=diversifyByArtist(similarVibeTracks(suggestions,choice));
+    }else{
+      const data=await requestVibe('radio',{genre:choice.name},controller.signal);
+      if(Array.isArray(data.items))items=data.items;
+    }
+  } catch {}
+  if(controller.signal.aborted)return;
+  vibeRequest=null;
+  const ids=[...new Set(items.map(registerTrack))];
+  if(ids.length)playWithRadio(ids[0],ids,null,choice.key);
+  vibePlaybackStatus=ids.length ? '' : 'No tracks available for this station. Try again.';
+  renderMyVibe();
+}
+function navigate(view) { setArtistLocation(null);cancelArtistLoad();stopVibeRequests();artistHistory=[];closeQuickSearch();closeOverlay(false);state.view=view;const templates={home:homeContent,library:libraryContent,liked:likedContent,'my-vibe':myVibeContent}; content.innerHTML=(templates[view]||homeContent)();document.querySelectorAll('.nav-item,.mobile-nav button').forEach(el=>el.classList.toggle('active',el.dataset.view===(view==='liked'?'library':view)));const labels={home:'SEARCH',library:'LIBRARY',liked:'LIKED SONGS','my-vibe':'MY VIBE'};document.querySelector('#breadcrumb').innerHTML=`${labels[view]||'SEARCH'}`;window.scrollTo({top:0,behavior:'instant'});refreshFavoriteButtons();if(view==='home')loadHomeRadio();if(view==='my-vibe')refreshMyVibe(); }
 function updateSidebar() { document.querySelector('#liked-count').textContent=`${state.likes.size} ${trackWord(state.likes.size)}`;document.querySelector('#custom-playlists').innerHTML=state.playlists.map((p,i)=>`<button class="collection-item" data-action="custom-playlist" data-id="${i}"><span class="collection-cover">${icon('music')}</span><span>${esc(p.name)}<small>${p.tracks.length} ${trackWord(p.tracks.length)}</small></span></button>`).join(''); }
 let artistHistory=[], artistController=null, artistHeaderController=null;
 const artistHeaders=new Map();
@@ -257,6 +363,7 @@ function openArtist(name,browseId) {
   const a=artistProfile(name,tracks,[],{browseId,allowEmpty:true});if(!a)return;
   if(state.view==='artist'&&currentArtist()?.key===(a.browseId || a.key)){closeOverlay();return;}
   cancelArtistLoad();closeQuickSearch();
+  stopVibeRequests();
   artistHistory.push({view:state.view,artist:state.artist,scroll:window.scrollY,breadcrumb:document.querySelector('#breadcrumb').textContent});
   closeOverlay(false);state.view='artist';state.artist={name:a.name,browseId:a.browseId};setArtistLocation(state.artist);
   content.innerHTML=artistContent();document.querySelector('#breadcrumb').textContent='ARTIST';
@@ -268,13 +375,14 @@ function openArtist(name,browseId) {
 function backFromArtist() {
   cancelArtistLoad();const previous=artistHistory.pop();if(!previous){navigate('home');return;}
   closeOverlay(false);state.view=previous.view;state.artist=previous.artist;setArtistLocation(state.view==='artist'?state.artist:null);
-  const templates={home:homeContent,library:libraryContent,liked:likedContent,artist:artistContent};
+  const templates={home:homeContent,library:libraryContent,liked:likedContent,artist:artistContent,'my-vibe':myVibeContent};
   content.innerHTML=templates[state.view]();
   document.querySelector('#breadcrumb').textContent=previous.breadcrumb;
   document.querySelectorAll('.nav-item,.mobile-nav button').forEach(el=>el.classList.toggle('active',el.dataset.view===(state.view==='liked'?'library':state.view)));
   updatePlayback();
   window.scrollTo({top:previous.scroll,behavior:'instant'});content.focus({preventScroll:true});
   if(state.view==='home')loadHomeRadio();
+  if(state.view==='my-vibe')refreshMyVibe();
   if(state.view==='artist'){
     loadArtistHeader();
     if(!artistPages.has(currentArtist().key))loadArtistTracks();
@@ -433,6 +541,8 @@ function saveListeningProfile() {
 function selectListeningProfile(user) {
   const key='openmusic-listening-v1:'+(user ? 'account-'+user.id : 'guest');
   if(key===listeningKey)return;
+  stopVibeRequests();
+  vibeActive=null;
   listeningKey=key;
   listeningProfile=readSaved(key,{});
   discoveryRotation=null;
@@ -440,6 +550,7 @@ function selectListeningProfile(user) {
   homeRadio=null;
   activeListen=null;
   if(state.playing)resumeListening();
+  refreshMyVibe();
 }
 function resumeListening() {
   if(activeListen?.id!==state.current)activeListen={id:state.current,seconds:0,recorded:false,skipped:false};
@@ -464,6 +575,7 @@ function sampleListening() {
   }
   listeningProfile.history=recordListening(listeningProfile.history || {},{video_id:track.video_id,...favoriteMetadata(track)});
   saveListeningProfile();
+  refreshMyVibe();
   renderHomeRadio();
   loadHomeRadio();
 }
@@ -622,16 +734,29 @@ function trackEnded() {
   state.playing=false;
   nextTrack(1,true);
 }
-function playWithRadio(id, list=[id], albumId=null) {
+function playWithRadio(id, list=[id], albumId=null, vibeKey=null) {
   if(!tracks[id])return;
+  vibeRequest?.controller.abort();
+  vibeRequest=null;
+  vibeActive=vibeKey;
+  vibePlaybackStatus='';
   const manual=[...state.manualQueue].filter(track=>track!==id);
   const position=list.indexOf(id);
   const before=list.slice(0,position).filter(track=>!manual.includes(track));
   const after=list.slice(position+1).filter(track=>!manual.includes(track));
   state.playbackAlbum=albumId;
+  if(vibeKey){
+    station?.request?.abort();
+    station=null;
+  }
   playTrack(id,[...before,id,...manual,...after],before.length);
   state.manualQueue=new Set(manual);
-  startStation(id);
+  if(vibeKey){
+    state.radioQueue=new Set(after);
+  }else{
+    startStation(id);
+  }
+  renderMyVibe();
 }
 async function playTrack(id,queue=null,queuePosition=null) {
   if(!tracks[id])return;
@@ -839,6 +964,7 @@ function shuffleArtist() {
   playWithRadio(id,[id,...list]);
 }
 const actions={
+  'play-vibe':playVibe,
   'open-artist':el=>{
     const {name,browseId}=el.tagName==='A' ? artistLinkTarget(el.hash) :
       {name:el.dataset.artist,browseId:artistBrowseId(el.dataset.browseId)};
@@ -914,6 +1040,9 @@ const actions={
 };
 function setVolume(value) {state.volume=value;engine.setVolume(value);for(const input of document.querySelectorAll('#volume,#full-volume')){input.value=value;input.style.setProperty('--fill',`${value*100}%`);}const button=document.querySelector('.volume-button');button.innerHTML=icon(value===0?'muted':'volume');button.setAttribute('aria-label',value===0?'Unmute':'Mute');miniWave?.wake();coverWave?.wake();syncFullscreen();}
 document.addEventListener('click',event=>{const el=event.target.closest('[data-action]');if(el){const action=actions[el.dataset.action];if(action){if(el.tagName==='A'){if(event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;event.preventDefault();}action(el);}}else if(event.target.hasAttribute('data-backdrop'))closeOverlay();});
+document.addEventListener('change',event=>{
+  if(event.target.matches('[data-action="play-vibe"]:checked'))playVibe(event.target);
+});
 document.addEventListener('input',event=>{const el=event.target;if(el.id==='progress'||el.id==='full-progress')seek(Number(el.value));if(el.id==='volume'||el.id==='full-volume')setVolume(Number(el.value));});
 document.addEventListener('submit',event=>{if(event.target.id!=='playlist-form')return;event.preventDefault();const input=document.querySelector('#playlist-name');const name=input.value.trim();if(!name){input.focus();return;}state.playlists.push({name,tracks:state.current===null?[]:[state.current]});persist();confirmRadioTrack(state.current);updateSidebar();if(state.view==='library')content.innerHTML=libraryContent();customPlaylist(state.playlists.length-1);toast(`“${name}” created`);});
 document.addEventListener('keydown',event=>{const editable=['INPUT','TEXTAREA','SELECT'].includes(event.target.tagName);if(event.key==='Escape'){if(!quickPanel.hidden || quickForm.contains(event.target)){event.preventDefault();closeQuickSearch(true);return;}if(state.overlay)closeOverlay();else if(state.view==='artist')backFromArtist();}if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='k'){if(!state.overlay){event.preventDefault();openQuickSearch();}return;}if(event.code==='Space'&&!editable&&!['BUTTON','A'].includes(event.target.tagName)){event.preventDefault();togglePlay();}if(event.altKey&&!editable&&event.key==='ArrowRight'){event.preventDefault();nextTrack();}if(event.altKey&&!editable&&event.key==='ArrowLeft'){event.preventDefault();nextTrack(-1);}if(event.key==='Tab'&&state.overlay){const scope=state.overlay.type==='fullscreen'?document:overlayRoot;const els=[...scope.querySelectorAll(state.overlay.type==='fullscreen'?'.listening-room button,.listening-room input,.listening-room a,.player button,.player input,.player a':'button,input,a,[tabindex="0"]')].filter(el=>!el.disabled&&el.getClientRects().length&&getComputedStyle(el).visibility!=='hidden');if(!els.length)return;const first=els[0],last=els[els.length-1];if(event.shiftKey&&document.activeElement===first){event.preventDefault();last.focus();}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first.focus();}}});
@@ -1001,6 +1130,7 @@ function refreshFavoritesView() {
   updateSidebar();updatePlayback();
   if(state.view==='liked')content.innerHTML=likedContent();
   if(state.view==='library')content.innerHTML=libraryContent();
+  refreshMyVibe();
   refreshFavoriteButtons();
 }
 function refreshFavoriteButtons() {
@@ -1090,4 +1220,4 @@ function openArtistLocation() {
 }
 window.addEventListener('hashchange',openArtistLocation);
 if(initialArtist.name)openArtist(initialArtist.name,initialArtist.browseId);
-loadAccount().then(()=>{listeningReady=true;renderHomeRadio();loadHomeRadio();});
+loadAccount().then(()=>{listeningReady=true;renderHomeRadio();loadHomeRadio();refreshMyVibe();});

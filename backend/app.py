@@ -23,6 +23,7 @@ from resolver import resolve, search, ResolveError
 from artists import get_artist
 from lyrics import get_timed_lyrics
 from recommendations import ALBUM_ID, LIMIT, get_discovery, get_recommendations
+from vibe import genre_radio, load_genres
 from audio_relay import register_audio, relay_audio
 
 class RedactOAuthQuery(logging.Filter):
@@ -90,12 +91,14 @@ async def invalid_request(request: Request, exc: RequestValidationError):
 
 
 def worker(conn, query, video_id, page=None, artist_request=None, recommendation_request=None,
-           discovery_request=None, lyrics_video_id=None):
+           discovery_request=None, lyrics_video_id=None, vibe_genre=None):
     if os.name == 'posix':
         os.setsid()
     try:
         if lyrics_video_id is not None:
             result = get_timed_lyrics(lyrics_video_id)
+        elif vibe_genre is not None:
+            result = genre_radio(vibe_genre)
         elif discovery_request is not None:
             result = get_discovery(**discovery_request)
         elif recommendation_request is not None:
@@ -119,11 +122,11 @@ def worker(conn, query, video_id, page=None, artist_request=None, recommendation
 
 
 def run_resolve(query, video_id, timeout=30, page=None, artist_request=None, recommendation_request=None,
-                discovery_request=None, lyrics_video_id=None):
+                discovery_request=None, lyrics_video_id=None, vibe_genre=None):
     ctx = multiprocessing.get_context('spawn')
     parent, child = ctx.Pipe(duplex=False)
     process = ctx.Process(target=worker, args=(child, query, video_id, page, artist_request,
-                                              recommendation_request, discovery_request, lyrics_video_id))
+                                              recommendation_request, discovery_request, lyrics_video_id, vibe_genre))
     start = time.monotonic()
     try:
         process.start()
@@ -196,6 +199,42 @@ class RecommendationRequest(VideoRequest):
 
 
 recommendation_slots = asyncio.Semaphore(2)
+vibe_genre_slots = asyncio.Semaphore(2)
+
+
+class VibeGenresRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True, str_strip_whitespace=True)
+    artists: list[Annotated[str, Field(min_length=1, max_length=300)]] = Field(min_length=1, max_length=12)
+
+
+class VibeRadioRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True, str_strip_whitespace=True)
+    genre: str = Field(min_length=1, max_length=80)
+
+
+@app.post('/api/v1/vibe/genres')
+async def vibe_genres_endpoint(body: VibeGenresRequest):
+    try:
+        await asyncio.wait_for(vibe_genre_slots.acquire(), timeout=2)
+    except TimeoutError:
+        return error('VIBE_UNAVAILABLE', 'Could not load genres.', 503)
+    try:
+        return await asyncio.to_thread(load_genres, list(dict.fromkeys(body.artists)))
+    finally:
+        vibe_genre_slots.release()
+
+
+@app.post('/api/v1/vibe/radio')
+async def vibe_radio_endpoint(body: VibeRadioRequest):
+    try:
+        await asyncio.wait_for(recommendation_slots.acquire(), timeout=2)
+    except TimeoutError:
+        return error('VIBE_UNAVAILABLE', 'Could not load genre radio.', 503)
+    try:
+        kind, result = await asyncio.to_thread(run_resolve, None, None, timeout=9, vibe_genre=body.genre)
+    finally:
+        recommendation_slots.release()
+    return result if kind == 'ok' else error('VIBE_UNAVAILABLE', 'Could not load genre radio.', 502)
 
 
 @app.post('/api/v1/recommendations')

@@ -3,6 +3,7 @@
   place-items: center;
   min-height: min(660px, calc(100svh - 240px));
   padding-block: 20px;
+  position: relative;
 }
 
 .vibe-wheel {
@@ -51,6 +52,50 @@
   stroke-width: 2.5;
 }
 
+.vibe-sector input:disabled + svg path {
+  fill-opacity: .55;
+  cursor: default;
+}
+
+.vibe-label {
+  display: flex;
+  height: 100%;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  text-align: center;
+  line-height: 1.15;
+}
+
+.vibe-label small {
+  color: #d3dae0;
+  font-size: 10px;
+}
+
+.vibe-label span {
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.vibe-status {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: min(29%, 154px);
+  margin: 0;
+  transform: translate(-50%, -50%);
+  color: var(--text-2, #a5a5a5);
+  text-align: center;
+  font-size: .75rem;
+  pointer-events: none;
+}
+
 @media (forced-colors: active) {
   .vibe-sector path {
     fill: Canvas;
@@ -64,5 +109,14 @@
 
   .vibe-sector input:focus-visible + svg path {
     stroke: LinkText;
+  }
+
+  .vibe-label, .vibe-label small {
+    color: CanvasText;
+  }
+
+  .vibe-sector input:checked + svg .vibe-label,
+  .vibe-sector input:checked + svg .vibe-label small {
+    color: HighlightText;
   }
 }

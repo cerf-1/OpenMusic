@@ -19,11 +19,12 @@ const x2=track('X2','Extended Two','Extended Artist');
 const x3=track('X3','Extended Three','Another Artist');
 const x4=track('X4','Extended Four','Another Artist');
 const last=track('Z','Fallback Song','Fallback Artist');
+const vibeLikes=[a,b,manual,found];
 const similarId='UC'+'a'.repeat(22);
 const sameArtist={...r1,artist_credits:[{name:r1.artist,browse_id:similarId}],album:{id:'MPREb_test',title:'A Release'}};
 const release={...sameArtist.album,cover_link:r1.cover_link,artist_credits:sameArtist.artist_credits,tracks:[sameArtist,r2]};
 
-async function scenario(run, {recommend, user=null, likes=[]}) {
+async function scenario(run, {recommend, user=null, likes=[], genres={}, genreTracks={}}) {
   const page=await browser.newPage({viewport:{width:1440,height:900}});
   page.setDefaultTimeout(6000);
   const calls=[],errors=[];
@@ -65,6 +66,14 @@ async function scenario(run, {recommend, user=null, likes=[]}) {
       return route.fulfill({json:{stream_url:`${origin}/audio/${video_id}`,duration_seconds:180}});
     }
     if(path.endsWith('/artist'))return route.fulfill({json:{name:r1.artist,header_image:'/assets/hero.png'}});
+    if(path.endsWith('/vibe/genres')){
+      const {artists}=request.postDataJSON();
+      return route.fulfill({json:{genres:Object.fromEntries(artists.map(name=>[name,genres[name] || null]))}});
+    }
+    if(path.endsWith('/vibe/radio')){
+      const {genre}=request.postDataJSON();
+      return route.fulfill({json:{items:genreTracks[genre] || []}});
+    }
     if(path.endsWith('/recommendations')){
       const payload=request.postDataJSON();
       calls.push(payload);
@@ -256,6 +265,38 @@ try {
     await fallback;
     assert(calls.some(call=>call.video_id===b.video_id));
   },{recommend:({video_id})=>video_id===b.video_id ? [sameArtist,b,sameArtist,{...r2,artist:b.artist},...moreTracks] : []});
+  await scenario(async ({page,calls,nav,nowPlaying,openQueue,close,waitQueue})=>{
+    await nav('my-vibe');
+    const wing=(name)=>page.getByRole('radio',{name,exact:true});
+    const wedge=(name)=>wing(name).locator('..').locator('path');
+    await wing('Rock').waitFor();
+    assert.equal(await page.getByRole('radio').count(),9);
+    for(const name of ['Rock','Jazz','Dance','Pop',...vibeLikes.map(song=>`Similar to ${song.artist}`)]){
+      assert.equal(await wing(name).isEnabled(),true);
+    }
+    assert.equal(await wedge('Sector 5').getAttribute('transform'),'rotate(180 200 200)');
+    await wedge('Sector 5').click();
+    assert.equal(await wing('Sector 5').isChecked(),true);
+    assert.equal(await page.locator('#player-title').textContent(),'No track selected');
+    await wedge(`Similar to ${a.artist}`).click();
+    await nowPlaying(r1);
+    await openQueue();
+    await waitQueue(r1,r3,r2);
+    await close();
+    assert(calls.some(call=>call.video_id===a.video_id && call.expanded));
+    const rock=wing('Rock');
+    await rock.focus();
+    await page.keyboard.press('Space');
+    await nowPlaying(x1);
+    await openQueue();
+    await waitQueue(x1,x2);
+  },{
+    user:{id:3,name:'Vibe listener'},
+    likes:vibeLikes.map(song=>({...song,source:'youtube',source_id:song.video_id})),
+    genres:{[a.artist]:'Rock',[b.artist]:'Jazz',[manual.artist]:'Dance',[found.artist]:'Pop'},
+    genreTracks:{Rock:[x1,x2]},
+    recommend:({expanded})=>expanded?[a,r1,r2,r3]:[]
+  });
   console.log('Recommendations browser regression passed.');
 } finally {
   await browser.close();
