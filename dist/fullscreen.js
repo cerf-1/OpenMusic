@@ -1,4 +1,4 @@
-import { startFullscreenParticles } from './fullscreen-particles.js?v=4';
+import { startFullscreenBlackHole } from './fullscreen-black-hole.js?v=1';
 import { createKaraoke } from './karaoke.js?v=1';
 
 // Reuse the live controls on mobile and restore their exact positions on exit.
@@ -35,13 +35,13 @@ export function createFullscreenLayout(room, player, getPosition) {
   window.addEventListener('resize', resize);
   mobile.addEventListener('change', adapt);
   adapt();
-  const stopParticles = startFullscreenParticles(room);
+  const stopBlackHole = startFullscreenBlackHole(room);
   const karaoke = createKaraoke(room, getPosition);
   return {
     karaoke,
     destroy() {
       karaoke.destroy();
-      stopParticles?.();
+      stopBlackHole();
       restore();
       moved.forEach(({ marker }) => marker.remove());
       mobile.removeEventListener('change', adapt);

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 // Optional browser regression; start npm start first.
 // PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node tests/fullscreen-ui.mjs
 const {chromium}=await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
-const browser=await chromium.launch({executablePath:process.env.CHROME_PATH || '/usr/bin/google-chrome',headless:true,args:['--no-sandbox']});
+const browser=await chromium.launch({executablePath:process.env.CHROME_PATH || '/usr/bin/google-chrome',headless:true,args:['--no-sandbox','--enable-unsafe-swiftshader']});
 try {
 const page=await browser.newPage({viewport:{width:1440,height:1000}});
 const errors=[];page.on('pageerror',e=>errors.push(e.message));
@@ -25,8 +25,9 @@ await page.locator('#quick-search-results .quick-search-play').click();
 await recommendations;
 await page.locator('.mini-art-button').click();
 await page.locator('.listening-room').waitFor();
-const particles=page.locator('.fullscreen-particles');
-await page.waitForFunction(()=>document.querySelector('.fullscreen-particles')?.width>300);
+const blackHole=page.locator('.fullscreen-black-hole');
+const scene=page.locator('.fullscreen-black-hole-scene');
+await blackHole.waitFor();
 const desktop=await metrics();
 if(process.env.UI_SCREENSHOT_DIR)await page.screenshot({path:`${process.env.UI_SCREENSHOT_DIR}/fullscreen-desktop.png`});
 for(const [width,height] of [[390,844],[320,568],[430,932],[720,540]]){
@@ -51,7 +52,7 @@ await page.waitForFunction(()=>{
  const room=document.querySelector('.listening-room');
  return room.scrollHeight>room.clientHeight;
 });
-const canvasOffset=await particles.evaluate(canvas=>{
+const canvasOffset=await blackHole.evaluate(canvas=>{
  const room=canvas.closest('.listening-room');
  room.scrollTop=room.scrollHeight;
  return {scroll:room.scrollTop,top:canvas.getBoundingClientRect().top-room.getBoundingClientRect().top};
@@ -59,13 +60,26 @@ const canvasOffset=await particles.evaluate(canvas=>{
 assert(canvasOffset.scroll>0);
 assert(Math.abs(canvasOffset.top)<1);
 await page.setViewportSize({width:390,height:844});
-await page.waitForTimeout(1400);
-const particleFrame=await particles.evaluate(canvas=>canvas.toDataURL());
-await page.waitForFunction(previous=>document.querySelector('.fullscreen-particles')?.toDataURL()!==previous,particleFrame);
+await page.waitForFunction(()=>document.querySelector('.fullscreen-black-hole').clientWidth===390);
+const sceneSample={x:330,y:114,width:55,height:90};
+const sample=()=>page.screenshot({clip:sceneSample});
+const animatedFrame=await sample();
+await page.waitForTimeout(100);
+assert.notDeepEqual(await sample(),animatedFrame);
 await page.emulateMedia({reducedMotion:'reduce'});
-await particles.waitFor({state:'detached'});
+await page.waitForTimeout(100);
+assert(await blackHole.isVisible());
+const stillFrame=await sample();
+await page.waitForTimeout(180);
+assert.deepEqual(await sample(),stillFrame);
 await page.emulateMedia({reducedMotion:'no-preference'});
-await particles.waitFor();
+await page.waitForTimeout(100);
+assert.notDeepEqual(await sample(),stillFrame);
+
+await blackHole.evaluate(canvas=>canvas.getContext('webgl').getExtension('WEBGL_lose_context').loseContext());
+await blackHole.waitFor({state:'hidden'});
+assert(await scene.isVisible());
+assert.notEqual(await scene.evaluate(element=>getComputedStyle(element).backgroundImage),'none');
 await page.locator('.listening-room .shuffle-button').click();
 assert.equal(await page.locator('.shuffle-button').getAttribute('aria-pressed'),'true');
 await page.locator('.listening-room .repeat-button').click();
@@ -78,12 +92,12 @@ assert.notEqual(await page.locator('.fullscreen-menu').getAttribute('data-id'),'
 await page.locator('#volume').fill('0.3');
 await page.locator('#progress').fill('30');
 await page.locator('.fullscreen-back').click();
-assert.equal(await particles.count(),0);
+assert.equal(await blackHole.count(),0);
 assert.equal(await page.locator('.player .playback').count(),1);
 assert.equal(await page.locator('.player .player-like').count(),1);
 assert.equal(await page.locator('.player .player-tools').count(),1);
 await page.locator('.mini-art-button').click();
-await particles.waitFor();
+await blackHole.waitFor();
 await page.setViewportSize({width:1440,height:1000});
 await page.locator('.player .playback').waitFor();
 assert.equal(await page.locator('.player .playback').count(),1);
@@ -107,5 +121,5 @@ for(const width of [390,1440]){
  await page.locator('.artist-back').click();
 }
 assert.deepEqual(errors,[]);
-console.log('Particle lifecycle, controls, resize restoration, menu, queue, Escape, artist navigation and console: passed');
+console.log('Black hole animation, reduced motion, fallback, lifecycle, controls, resize restoration, menu, queue, Escape, artist navigation and console: passed');
 } finally { await browser.close(); }

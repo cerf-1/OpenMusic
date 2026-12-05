@@ -4,7 +4,7 @@ import { FavoritesClient, favoriteIdentity, favoriteMetadata } from './favorites
 import { createArtworkWave } from './artwork-wave.js?v=9';
 import { AudioEngine, searchTracks, recommendTracks, discoverMusic } from './stream.js?v=13';
 import { discoverySeeds, diversifyByArtist, heardArtists, interleave, rankListening, recordListening } from './recommendations.js';
-import { createFullscreenLayout } from './fullscreen.js?v=12';
+import { createFullscreenLayout } from './fullscreen.js?v=13';
 import { createPlayerMaterial } from './liquid-glass.js?v=3';
 
 let coverWave = null;
@@ -774,7 +774,9 @@ function renderFullscreen() {
   if(state.current===null)return;
   if(state.overlay?.type==='fullscreen'){closeOverlay();return;}
   showOverlay(`<section class="fullscreen-player listening-room" role="dialog" aria-labelledby="full-title">
-    <img class="fullscreen-bg" data-full-art alt="" />
+    <div class="fullscreen-black-hole-layer" aria-hidden="true">
+      <div class="fullscreen-black-hole-scene"><canvas class="fullscreen-black-hole" hidden></canvas></div>
+    </div>
     <header class="fullscreen-header">
       <button class="icon-button fullscreen-back" data-action="close-overlay" aria-label="Back" title="Back">${icon('down')}</button>
       <div class="fullscreen-context"><span>NOW PLAYING</span><strong id="full-context"></strong></div>

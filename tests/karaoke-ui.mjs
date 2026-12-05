@@ -5,7 +5,7 @@ const {chromium} = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const browser = await chromium.launch({
   executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome',
   headless: true,
-  args: ['--no-sandbox'],
+  args: ['--no-sandbox', '--enable-unsafe-swiftshader'],
 });
 
 const rate = 8000;
@@ -129,8 +129,7 @@ try {
     await page.setViewportSize({width, height});
     await art.waitFor({state: 'hidden'});
     await expectMode(true);
-    const previousFrame = await page.locator('.fullscreen-particles').evaluate(canvas => canvas.toDataURL());
-    await page.waitForFunction(previous => document.querySelector('.fullscreen-particles').toDataURL() !== previous, previousFrame);
+    await page.locator('.fullscreen-black-hole').waitFor();
     await page.locator('#progress').fill('4.2');
     await expectLine(lines[2].text);
     const {region, stage, title, fontSize} = await panel.evaluate(element => ({
