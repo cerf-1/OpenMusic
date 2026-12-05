@@ -45,11 +45,15 @@ export function createRelativeSignal() {
   };
 }
 
-export function createArtworkWave(canvas, readState, {isVisible} = {}) {
+export function createArtworkWave(canvas, readState, {isVisible, framesPerSecond=30} = {}) {
   const ctx=canvas?.getContext('2d');
   if(!ctx)return {wake(){},destroy(){}};
   const reduced=matchMedia('(prefers-reduced-motion: reduce)');
-  let frame=0,last=0,disposed=false,analyser=null,time,frequency,previousTrack;
+  const sampleInterval=1000/30, paintInterval=1000/framesPerSecond;
+  // rAF timestamps are rounded. A frame just shy of its deadline is already ready.
+  const frameTolerance=1;
+  let frame=0,lastPaint=0,nextPaint=0,disposed=false;
+  let analyser=null,time,frequency,previousTrack,signal=null,sampledAt=0;
   let level=0,bass=0,hit=0;
   const relativeSignal=createRelativeSignal();
   let width=0,height=0,pad=0,radius=14,visualScale=1;
@@ -93,20 +97,45 @@ export function createArtworkWave(canvas, readState, {isVisible} = {}) {
     ctx.closePath();
   }
   function paint(now){
-    frame=0;if(disposed)return;
-    if(!width||!visible()){last=0;return;}
+    frame=0;
+    if(disposed)return;
+    if(!width||!visible()){lastPaint=nextPaint=0;return;}
+    if(now+frameTolerance<nextPaint){frame=requestAnimationFrame(paint);return;}
+    const dt=lastPaint?Math.min((now-lastPaint)/1000,.1):paintInterval/1000;
+    lastPaint=now;
+    // Keep the cadence across rounded refreshes, but skip missed frames after a stall.
+    nextPaint=nextPaint && now-nextPaint<paintInterval ? nextPaint+paintInterval : now+paintInterval;
     const state=readState();
-    if(now-last<1000/30){frame=requestAnimationFrame(paint);return;}
-    const dt=last?Math.min((now-last)/1000,.1):1/30;last=now;
-    if(state.track!==previousTrack){previousTrack=state.track;relativeSignal.reset();level=0;bass=0;hit=0;bands.fill(0);}
-    const source=state.playing&&!reduced.matches&&state.volume>0?state.analyser:null;
-    let targetLevel=0,targetBass=0,attack=0,signal;
-    if(source){
-      if(source!==analyser){analyser=source;time=new Float32Array(source.fftSize);frequency=new Float32Array(source.frequencyBinCount);relativeSignal.reset();}
-      source.getFloatTimeDomainData(time);source.getFloatFrequencyData(frequency);
-      signal=relativeSignal.measure(time,frequency,source.context.sampleRate,state.volume,dt);
-      targetLevel=signal.level;targetBass=signal.bass;attack=signal.attack;
+    if(state.track!==previousTrack){
+      previousTrack=state.track;
+      relativeSignal.reset();
+      signal=null;sampledAt=0;
+      level=0;bass=0;hit=0;bands.fill(0);
     }
+    const source=state.playing&&!reduced.matches&&state.volume>0?state.analyser:null;
+    let attack=0;
+    if(source){
+      if(source!==analyser){
+        analyser=source;
+        time=new Float32Array(source.fftSize);
+        frequency=new Float32Array(source.frequencyBinCount);
+        relativeSignal.reset();
+        signal=null;sampledAt=0;
+      }
+      // Smooth between audio samples at the paint rate without applying the same beat twice.
+      if(!signal || now-sampledAt+frameTolerance>=sampleInterval){
+        source.getFloatTimeDomainData(time);
+        source.getFloatFrequencyData(frequency);
+        const sampleTime=signal?(now-sampledAt)/1000:sampleInterval/1000;
+        signal=relativeSignal.measure(time,frequency,source.context.sampleRate,state.volume,sampleTime);
+        sampledAt=now;
+        attack=signal.attack;
+      }
+    }else{
+      signal=null;sampledAt=0;
+    }
+    const targetLevel=signal?.level || 0;
+    const targetBass=signal?.bass || 0;
     const approach=(current,target)=>current+(target-current)*(1-Math.exp(-dt*(target>current?22:7)));
     level=approach(level,targetLevel);bass=approach(bass,targetBass);
     hit=Math.max(attack,hit*Math.exp(-dt*9));
@@ -143,11 +172,11 @@ export function createArtworkWave(canvas, readState, {isVisible} = {}) {
       // Expose actual measured values for diagnostics without retaining audio.
       canvas.dataset.level=level.toFixed(3);canvas.dataset.bass=bass.toFixed(3);canvas.dataset.beat=hit.toFixed(3);
     }
-    if((state.playing&&!reduced.matches&&state.analyser&&state.volume>0)||level+bass+hit>.005)frame=requestAnimationFrame(paint);
-    else last=0;
+    if(source||level+bass+hit>.005)frame=requestAnimationFrame(paint);
+    else lastPaint=nextPaint=0;
   }
   function wake(){if(!disposed&&!frame&&visible())frame=requestAnimationFrame(paint);}
-  function visibility(){if(!visible()){cancelAnimationFrame(frame);frame=0;last=0;}else wake();}
+  function visibility(){if(!visible()){cancelAnimationFrame(frame);frame=0;lastPaint=nextPaint=0;}else wake();}
   observer.observe(canvas);reduced.addEventListener('change',wake);
   document.addEventListener('visibilitychange',visibility);
   const bodyObserver=new MutationObserver(visibility);bodyObserver.observe(document.body,{attributes:true,attributeFilter:['class']});

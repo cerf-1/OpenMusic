@@ -1,7 +1,7 @@
 import { artistBrowseId, artistCredits, artistKey, artistLabel, artistProfile } from './artists.js?v=2';
 import { API_BASE } from './config.js';
 import { FavoritesClient, favoriteIdentity, favoriteMetadata } from './favorites.js?v=2';
-import { createArtworkWave } from './artwork-wave.js?v=10';
+import { createArtworkWave } from './artwork-wave.js?v=11';
 import { AudioEngine, searchTracks, recommendTracks, discoverMusic } from './stream.js?v=13';
 import { discoverySeeds, diversifyByArtist, heardArtists, interleave, rankListening, recordListening } from './recommendations.js';
 import { bindVibeWheel, requestVibe, similarVibeTracks, vibeArtists, vibeGenres, vibeWedges } from './my-vibe.js?v=7';
@@ -251,6 +251,7 @@ function setPageContent(html) {
   content.innerHTML=html;
   const canvas=content.querySelector('.vibe-cover-wave');
   vibeWave=canvas ? createArtworkWave(canvas,readWaveState,{
+    framesPerSecond:60,
     isVisible:()=>state.overlay?.type!=='fullscreen'
   }) : null;
   miniWave?.wake();
