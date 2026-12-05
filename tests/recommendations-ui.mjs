@@ -340,8 +340,18 @@ try {
     await page.keyboard.press('Enter');
     await nowPlaying(r1);
     await activeWave('.vibe-cover-wave');
+    const waveStyle=selector=>page.locator(selector).evaluate(canvas=>{
+      const cover=canvas.nextElementSibling;
+      return {
+        filter:getComputedStyle(canvas).filter,
+        radius:getComputedStyle(cover).borderRadius,
+        scale:(canvas.getBoundingClientRect().width / cover.clientWidth).toFixed(2)
+      };
+    });
+    const vibeStyle=await waveStyle('.vibe-cover-wave');
     await page.locator('.mini-art-button').click();
     await activeWave('.listening-room .cover-wave');
+    assert.deepEqual(await waveStyle('.listening-room .cover-wave'),vibeStyle);
     assert.equal(await vibeWave.isVisible(),false);
     await page.locator('.fullscreen-back').click();
     assert.equal(await vibeWave.isVisible(),true);

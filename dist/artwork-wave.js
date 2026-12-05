@@ -45,11 +45,11 @@ export function createRelativeSignal() {
   };
 }
 
-export function createArtworkWave(canvas, readState, {isVisible, framesPerSecond=30} = {}) {
+export function createArtworkWave(canvas, readState, {isVisible} = {}) {
   const ctx=canvas?.getContext('2d');
   if(!ctx)return {wake(){},destroy(){}};
   const reduced=matchMedia('(prefers-reduced-motion: reduce)');
-  const sampleInterval=1000/30, paintInterval=1000/framesPerSecond;
+  const frameInterval=1000/30;
   // rAF timestamps are rounded. A frame just shy of its deadline is already ready.
   const frameTolerance=1;
   let frame=0,lastPaint=0,nextPaint=0,disposed=false;
@@ -101,10 +101,10 @@ export function createArtworkWave(canvas, readState, {isVisible, framesPerSecond
     if(disposed)return;
     if(!width||!visible()){lastPaint=nextPaint=0;return;}
     if(now+frameTolerance<nextPaint){frame=requestAnimationFrame(paint);return;}
-    const dt=lastPaint?Math.min((now-lastPaint)/1000,.1):paintInterval/1000;
+    const dt=lastPaint?Math.min((now-lastPaint)/1000,.1):frameInterval/1000;
     lastPaint=now;
     // Keep the cadence across rounded refreshes, but skip missed frames after a stall.
-    nextPaint=nextPaint && now-nextPaint<paintInterval ? nextPaint+paintInterval : now+paintInterval;
+    nextPaint=nextPaint && now-nextPaint<frameInterval ? nextPaint+frameInterval : now+frameInterval;
     const state=readState();
     if(state.track!==previousTrack){
       previousTrack=state.track;
@@ -123,10 +123,10 @@ export function createArtworkWave(canvas, readState, {isVisible, framesPerSecond
         signal=null;sampledAt=0;
       }
       // Smooth between audio samples at the paint rate without applying the same beat twice.
-      if(!signal || now-sampledAt+frameTolerance>=sampleInterval){
+      if(!signal || now-sampledAt+frameTolerance>=frameInterval){
         source.getFloatTimeDomainData(time);
         source.getFloatFrequencyData(frequency);
-        const sampleTime=signal?(now-sampledAt)/1000:sampleInterval/1000;
+        const sampleTime=signal?(now-sampledAt)/1000:frameInterval/1000;
         signal=relativeSignal.measure(time,frequency,source.context.sampleRate,state.volume,sampleTime);
         sampledAt=now;
         attack=signal.attack;

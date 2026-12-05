@@ -1,7 +1,7 @@
 import { artistBrowseId, artistCredits, artistKey, artistLabel, artistProfile } from './artists.js?v=2';
 import { API_BASE } from './config.js';
 import { FavoritesClient, favoriteIdentity, favoriteMetadata } from './favorites.js?v=2';
-import { createArtworkWave } from './artwork-wave.js?v=11';
+import { createArtworkWave } from './artwork-wave.js?v=12';
 import { AudioEngine, searchTracks, recommendTracks, discoverMusic } from './stream.js?v=13';
 import { discoverySeeds, diversifyByArtist, heardArtists, interleave, rankListening, recordListening } from './recommendations.js';
 import { bindVibeWheel, requestVibe, similarVibeTracks, vibeArtists, vibeGenres, vibeWedges } from './my-vibe.js?v=7';
@@ -246,14 +246,18 @@ function wakeArtworkWaves() {
   vibeWave?.wake();
   coverWave?.wake();
 }
+function mountCoverWave(scope) {
+  const canvas=scope.querySelector('.cover-wave');
+  if(!canvas)return null;
+  const fullscreen=scope===overlayRoot;
+  return createArtworkWave(canvas,readWaveState,{
+    isVisible:()=>(state.overlay?.type==='fullscreen')===fullscreen
+  });
+}
 function setPageContent(html) {
   vibeWave?.destroy();
   content.innerHTML=html;
-  const canvas=content.querySelector('.vibe-cover-wave');
-  vibeWave=canvas ? createArtworkWave(canvas,readWaveState,{
-    framesPerSecond:60,
-    isVisible:()=>state.overlay?.type!=='fullscreen'
-  }) : null;
+  vibeWave=mountCoverWave(content);
   miniWave?.wake();
 }
 function syncVibeCover(track=tracks[state.current]) {
@@ -1006,7 +1010,7 @@ function renderFullscreen() {
     () => state.playing ? engine.getCurrentTime() : state.position,
   );
   updatePlayback();
-  coverWave=createArtworkWave(overlayRoot.querySelector('.cover-wave'),readWaveState);
+  coverWave=mountCoverWave(overlayRoot);
 }
 function smallModal(title,body,type='info') {showOverlay(`<div class="overlay-backdrop" data-backdrop><section class="modal small-modal" role="dialog" aria-modal="true" aria-labelledby="small-title">${closeButton}<h2 id="small-title">${title}</h2>${body}</section></div>`,{type});}
 function newPlaylist() {smallModal('New playlist','<p>Name your playlist. The current track will be added.</p><form id="playlist-form"><input id="playlist-name" name="name" placeholder="Playlist name" required maxlength="50" autocomplete="off" aria-label="Playlist name" /><button type="submit" class="pill-button primary">Create playlist '+icon('plus')+'</button></form>','new-playlist');setTimeout(()=>document.querySelector('#playlist-name')?.focus(),60);}

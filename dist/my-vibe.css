@@ -46,8 +46,6 @@
   box-shadow: 0 16px 38px #0006;
 }
 
-.vibe-cover-wave { filter: none; }
-
 body:has(.my-vibe) .mini-art-wave { visibility: hidden; }
 
 .vibe-status {
