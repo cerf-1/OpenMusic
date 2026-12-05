@@ -25,7 +25,7 @@ const sameArtist={...r1,artist_credits:[{name:r1.artist,browse_id:similarId}],al
 const release={...sameArtist.album,cover_link:r1.cover_link,artist_credits:sameArtist.artist_credits,tracks:[sameArtist,r2]};
 
 async function scenario(run, {recommend, user=null, likes=[], genres={}, genreTracks={}, touch=false}) {
-  const page=await browser.newPage({viewport:touch?{width:390,height:844}:{width:1440,height:900},hasTouch:touch});
+  const page=await browser.newPage({viewport:touch?{width:390,height:844}:{width:1440,height:900},hasTouch:touch,isMobile:touch});
   page.setDefaultTimeout(6000);
   const calls=[],errors=[];
   const account={user,likes};
@@ -267,98 +267,118 @@ try {
   },{recommend:({video_id})=>video_id===b.video_id ? [sameArtist,b,sameArtist,{...r2,artist:b.artist},...moreTracks] : []});
   await scenario(async ({page,calls,nav,nowPlaying,openQueue,close,waitQueue})=>{
     await nav('my-vibe');
-    const wing=(name)=>page.getByRole('radio',{name,exact:true});
-    const wedge=(name)=>wing(name).locator('..').locator('path');
-    await wing('Rock').waitFor();
-    assert.equal(await page.getByRole('radio').count(),9);
+    const station=name=>page.getByRole('button',{name,exact:true});
+    const centered=name=>page.waitForFunction(name=>document.querySelector('.vibe-sector[tabindex="0"]')
+      ?.getAttribute('aria-label')===name,name);
+    await centered('Rock');
     for(const name of ['Rock','Jazz','Electronic','Pop',...vibeLikes.map(song=>`Similar to ${song.artist}`)]){
-      assert.equal(await wing(name).isEnabled(),true);
+      assert.equal(await station(name).isEnabled(),true);
     }
-    assert.equal(await wedge('Sector 5').getAttribute('transform'),'rotate(180 200 200)');
-    await wedge('Sector 5').click();
-    assert.equal(await wing('Sector 5').isChecked(),true);
+
+    const layout=await page.locator('.my-vibe').evaluate(section=>{
+      const bounds=selector=>document.querySelector(selector).getBoundingClientRect();
+      const wheel=bounds('.vibe-window'), disc=bounds('.vibe-disc'), cover=bounds('.vibe-cover');
+      const player=bounds('.player'), shell=section.getBoundingClientRect();
+      return {visible:wheel.height / disc.height, coverBottom:cover.bottom, wheelTop:wheel.top,
+        wheelBottom:wheel.bottom, playerTop:player.top, discCenter:disc.left+disc.width/2,
+        shellCenter:shell.left+shell.width/2};
+    });
+    assert(layout.visible > .15 && layout.visible < .35);
+    assert(layout.coverBottom < layout.wheelTop);
+    assert(layout.wheelBottom <= layout.playerTop + 1, JSON.stringify(layout));
+    assert(Math.abs(layout.discCenter-layout.shellCenter)<1);
+
+    const rock=await station('Rock').boundingBox();
+    const x=rock.x+rock.width/2, y=rock.y+rock.height/2;
+    await page.mouse.move(x,y);
+    await page.mouse.down();
+    await page.mouse.move(x-170,y,{steps:10});
+    await page.mouse.up();
+    await centered('Jazz');
     assert.equal(await page.locator('#player-title').textContent(),'No track selected');
-    await wedge(`Similar to ${a.artist}`).click();
+    await station('Jazz').focus();
+    await page.keyboard.press('ArrowLeft');
+    await centered('Rock');
+    assert(await station('Rock').evaluate(button=>button===document.activeElement));
+
+    await page.keyboard.press('ArrowLeft');
+    await centered(`Similar to ${found.artist}`);
+    for(const song of [manual,b,a]){
+      await page.keyboard.press('ArrowLeft');
+      await centered(`Similar to ${song.artist}`);
+    }
+    await page.keyboard.press('Enter');
     await nowPlaying(r1);
     await openQueue();
     await waitQueue(r1,r3,r2);
     await close();
     assert(calls.some(call=>call.video_id===a.video_id && call.expanded));
-    const ring=page.locator('.vibe-outer-ring');
-    assert.equal(await ring.isVisible(),false);
-    const rockSubgenres=page.getByRole('group',{name:'Rock subgenres'});
-    await wedge('Rock').hover();
-    const popRock=rockSubgenres.getByRole('button',{name:'Pop Rock',exact:true});
+
+    for(const name of ['Pop','Electronic','Jazz','Rock']){
+      await station('Previous vibe').click();
+      await centered(name);
+    }
+    const toggle=station('Rock subgenres');
+    await toggle.focus();
+    await page.keyboard.press('Enter');
+    const popRock=page.getByRole('group',{name:'Rock subgenres'}).getByRole('button',{name:'Pop Rock',exact:true});
     await popRock.waitFor();
-    assert.equal(await rockSubgenres.getByRole('button',{name:'Hard Rock',exact:true}).isVisible(),true);
-    assert.equal(await rockSubgenres.locator('foreignObject').evaluateAll(labels=>labels.every(label=>{
-      const {a,b,c,d}=label.getCTM();
-      return a>0 && d>0 && b===0 && c===0;
-    })),true);
-    const longLabel=rockSubgenres.getByRole('button',{name:'Progressive Gothic Metal'}).locator('.vibe-label span');
-    const height=await longLabel.evaluate(label=>({text:label.scrollHeight,box:label.clientHeight}));
-    assert(height.text<=height.box+1,JSON.stringify(height));
-    const main=await page.locator('.vibe-main-ring').boundingBox();
-    const outer=await ring.boundingBox();
-    assert(outer.width>main.width);
-    const coverage=await ring.evaluate(element=>{
-      const matrix=element.querySelector('svg').getScreenCTM();
-      const hitsSubgenre=(degrees,radius)=>{
-        const angle=degrees*Math.PI/180;
-        const point=new DOMPoint(200+radius*Math.sin(angle),200-radius*Math.cos(angle)).matrixTransform(matrix);
-        return !!document.elementFromPoint(point.x,point.y)?.closest('.vibe-subgenre');
-      };
-      return [
-        hitsSubgenre(222.1875,203), hitsSubgenre(222.1875,271),
-        hitsSubgenre(222.1875,198), hitsSubgenre(222.1875,276),
-        hitsSubgenre(42.1875,237)
-      ];
-    });
-    assert.deepEqual(coverage,[true,true,false,false,false]);
-    const target=await popRock.locator('foreignObject').boundingBox();
-    const x=target.x+target.width/2, y=target.y+target.height/2;
-    assert(Math.hypot(x-(main.x+main.width/2),y-(main.y+main.height/2))>main.width/2);
-    await page.mouse.move(x,y,{steps:10});
-    await page.mouse.click(x,y);
+    await page.keyboard.press('Escape');
+    assert.equal(await toggle.getAttribute('aria-expanded'),'false');
+    assert(await toggle.evaluate(button=>button===document.activeElement));
+    await toggle.click();
+    await popRock.click();
     await nowPlaying(x3);
-    await wedge('Rock').click();
+    await page.waitForFunction(()=>document.querySelector('.vibe-cover').src.endsWith('/assets/cover-night.jpg'));
+    await station('Rock').click();
     await nowPlaying(x1);
     await openQueue();
     await waitQueue(x1,x2);
     await close();
-    await page.mouse.move(0,0);
-    assert.equal(await ring.isVisible(),false);
-    await wedge('Rock').hover();
-    await popRock.waitFor();
-    await wedge('Jazz').hover();
-    await page.getByRole('group',{name:'Jazz subgenres'}).getByRole('button',{name:'Bebop',exact:true}).waitFor();
-    await page.mouse.move(0,0);
-    const toggle=page.getByRole('button',{name:'Rock subgenres'});
-    await toggle.focus();
-    await page.keyboard.press('Enter');
-    await popRock.waitFor();
-    await page.keyboard.press('Escape');
-    assert.equal(await toggle.getAttribute('aria-expanded'),'false');
-    assert.equal(await ring.isVisible(),false);
+
   },{
     user:{id:3,name:'Vibe listener'},
     likes:[...vibeLikes,old,r4].map(song=>({...song,source:'youtube',source_id:song.video_id})),
     genres:{[a.artist]:'Hard Rock',[b.artist]:'Jazz',[manual.artist]:'Dance',[found.artist]:'Pop',
       [old.artist]:'Pop-Rock',[r4.artist]:'Progressive Gothic Metal'},
-    genreTracks:{Rock:[x1,x2],'Pop Rock':[x3,x4]},
+    genreTracks:{Rock:[x1,x2],'Pop Rock':[{...x3,cover_link:'/assets/cover-night.jpg'},x4]},
     recommend:({expanded})=>expanded?[a,r1,r2,r3]:[]
   });
   await scenario(async ({page,nowPlaying})=>{
     await page.locator('.mobile-nav [data-view="my-vibe"]').tap();
+    const rock=page.getByRole('button',{name:'Rock',exact:true});
+    await rock.waitFor();
+    const {x,y,width,height}=await rock.boundingBox();
+    const client=await page.context().newCDPSession(page);
+    const swipe=async distance=>{
+      const start={x:Math.round(x+width/2),y:Math.round(y+height/2)};
+      await client.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[start]});
+      for(let i=1;i<=5;i++){
+        await page.waitForTimeout(16);
+        await client.send('Input.dispatchTouchEvent',{type:'touchMove',
+          touchPoints:[{x:start.x+distance*i/5,y:start.y}]});
+      }
+      await client.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+    };
+    await swipe(-120);
+    await page.waitForFunction(()=>document.querySelector('.vibe-sector[tabindex="0"]')?.getAttribute('aria-label')==='Jazz');
+    assert.equal(await page.locator('#player-title').textContent(),'No track selected');
+    await swipe(120);
+    // Chromium can suppress taps immediately after the synthetic touch gesture.
+    await page.waitForTimeout(600);
     await page.getByRole('button',{name:'Rock subgenres'}).tap();
-    const label=page.getByRole('button',{name:'Pop Rock',exact:true}).locator('foreignObject');
-    const {x,y,width,height}=await label.boundingBox();
-    await page.touchscreen.tap(x+width/2,y+height/2);
+    await page.getByRole('button',{name:'Pop Rock',exact:true}).tap();
     await nowPlaying(x4);
+    assert(await page.locator('.vibe-window').evaluate(wheel=>{
+      const cover=document.querySelector('.vibe-cover').getBoundingClientRect();
+      const player=document.querySelector('.player').getBoundingClientRect();
+      const {top,bottom}=wheel.getBoundingClientRect();
+      return cover.height>0 && cover.bottom<top && bottom<=player.top+1;
+    }));
   },{
     touch:true,user:{id:4,name:'Touch listener'},recommend:()=>[],
-    likes:[{...a,source:'youtube',source_id:a.video_id}],
-    genres:{[a.artist]:'Rock'},genreTracks:{'Pop Rock':[x4]}
+    likes:[a,b].map(song=>({...song,source:'youtube',source_id:song.video_id})),
+    genres:{[a.artist]:'Rock',[b.artist]:'Jazz'},genreTracks:{'Pop Rock':[x4]}
   });
   console.log('Recommendations browser regression passed.');
 } finally {

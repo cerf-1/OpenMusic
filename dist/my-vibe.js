@@ -110,37 +110,151 @@ export async function requestVibe(path, body, signal) {
   return response.json();
 }
 
-const sectorWidth = 315 / 8;
-const mainInner = 122;
-const mainOuter = 194;
-const mainMidpoint = (mainInner + mainOuter) / 2;
-const subgenreInner = 201;
-const subgenreOuter = subgenreInner + mainOuter - mainInner;
-const subgenreMidpoint = (subgenreInner + subgenreOuter) / 2;
-// Equal radial thickness and equal arc length through each sector's midpoint.
-const subgenreWidth = sectorWidth * mainMidpoint / subgenreMidpoint;
-const subgenreGap = .8;
-const sectorCenter = index => 202.5 + (index + .5) * sectorWidth;
+const sectorWidth = 45;
+const sectorCount = 8;
 const point = (radius, angle) => {
   const radians = angle * Math.PI / 180;
   return [200 + radius * Math.sin(radians), 200 - radius * Math.cos(radians)];
 };
-const arcSector = (start, end, inner, outer) =>
-  `M${point(outer,start)} A${outer} ${outer} 0 0 1 ${point(outer,end)} L${point(inner,end)} A${inner} ${inner} 0 0 0 ${point(inner,start)} Z`;
 
-export const vibeWedges = Array.from({length:8}, (_,index) => {
-  const angle = sectorCenter(index);
+export const vibeWedges = Array.from({length:sectorCount}, (_, index) => {
+  const angle = index * sectorWidth;
+  const start = angle - sectorWidth / 2;
+  const end = angle + sectorWidth / 2;
   const [x,y] = point(157, angle);
-  return {
-    x:x - 42, y:y - 23,
-    path:arcSector(angle-sectorWidth/2,angle+sectorWidth/2,mainInner,mainOuter)
-  };
+  const path = `M${point(194,start)} A194 194 0 0 1 ${point(194,end)} L${point(122,end)} A122 122 0 0 0 ${point(122,start)} Z`;
+  return {x:x / 4, y:y / 4, path};
 });
 
-export function subgenreWedges(genreIndex, count) {
-  return Array.from({length:count}, (_,index) => {
-    const angle = sectorCenter(genreIndex) + (index - (count - 1) / 2) * (subgenreWidth + subgenreGap);
-    const [x,y] = point(subgenreMidpoint,angle);
-    return {x,y,path:arcSector(angle-subgenreWidth/2,angle+subgenreWidth/2,subgenreInner,subgenreOuter)};
+const wrapIndex = step => ((step % sectorCount) + sectorCount) % sectorCount;
+
+export function bindVibeWheel(section, onTurn, onPlay) {
+  const viewport = section.querySelector('.vibe-window');
+  const disc = viewport.querySelector('.vibe-disc');
+  const labels = [...disc.querySelectorAll('button')];
+  const paths = [...disc.querySelectorAll('path')];
+  const arrows = [...section.querySelectorAll('[data-vibe-step]')];
+  let step = 0, drag = null, suppressClick = false;
+
+  function rotate(degrees) {
+    disc.style.setProperty('--vibe-angle', `${degrees}deg`);
+  }
+
+  function updateArrows() {
+    const canTurn = labels.some((label, index) => !label.disabled && index !== wrapIndex(step));
+    arrows.forEach(arrow => { arrow.disabled = !canTurn; });
+  }
+
+  function turn(next, focus = false) {
+    const changed = step !== next;
+    step = next;
+    rotate(-step * sectorWidth);
+    const index = wrapIndex(step);
+    labels.forEach((label, slot) => {
+      label.tabIndex = slot === index ? 0 : -1;
+      paths[slot].classList.toggle('is-centered', slot === index);
+    });
+    updateArrows();
+    if (changed) onTurn(index);
+    if (focus) {
+      const target = labels[index].disabled ? arrows[1] : labels[index];
+      target.focus({preventScroll:true});
+    }
+  }
+
+  function advance(direction, focus = false) {
+    for (let distance = 1; distance < sectorCount; distance++) {
+      const next = step + direction * distance;
+      if (!labels[wrapIndex(next)].disabled) {
+        turn(next, focus);
+        return;
+      }
+    }
+  }
+
+  for (const arrow of arrows) {
+    arrow.addEventListener('click', () => advance(Number(arrow.dataset.vibeStep)));
+  }
+
+  section.querySelector('.vibe-picker').addEventListener('keydown', event => {
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+    event.preventDefault();
+    advance(event.key === 'ArrowLeft' ? -1 : 1, true);
   });
+
+  viewport.addEventListener('pointerdown', event => {
+    if (!event.isPrimary || event.button !== 0 || drag) return;
+    suppressClick = false;
+    drag = {
+      id:event.pointerId, x:event.clientX, moved:false, travel:0,
+      pixelsPerSector:disc.offsetWidth * (157 / 400) * (Math.PI / 4)
+    };
+    event.target.setPointerCapture(event.pointerId);
+  });
+
+  viewport.addEventListener('pointermove', event => {
+    if (drag?.id !== event.pointerId) return;
+    const distance = event.clientX - drag.x;
+    if (!drag.moved && Math.abs(distance) < 7) return;
+    drag.moved = true;
+    drag.travel = distance / drag.pixelsPerSector;
+    viewport.classList.add('is-dragging');
+    rotate((drag.travel - step) * sectorWidth);
+  });
+
+  function stopDrag(event) {
+    if (drag?.id !== event.pointerId) return;
+    const {moved, travel} = drag;
+    drag = null;
+    if (!moved) return;
+    viewport.classList.remove('is-dragging');
+    suppressClick = true;
+    const focus = labels.includes(document.activeElement);
+    const offset = Math.round(-travel);
+    if (event.type !== 'pointerup' || Math.abs(travel) < .12) {
+      turn(step);
+    } else {
+      const direction = -Math.sign(travel);
+      const next = step + (offset || direction);
+      if (labels[wrapIndex(next)].disabled) {
+        advance(direction, focus);
+        rotate(-step * sectorWidth);
+      } else {
+        turn(next, focus);
+      }
+    }
+  }
+  for (const event of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+    viewport.addEventListener(event, stopDrag);
+  }
+
+  viewport.addEventListener('click', event => {
+    if (suppressClick && event.detail) return;
+    const target = event.target.closest('[data-vibe-index]');
+    if (!target) return;
+    const index = Number(target.dataset.vibeIndex);
+    if (labels[index].disabled) return;
+    const distance = wrapIndex(index - step + sectorCount / 2) - sectorCount / 2;
+    turn(step + distance, true);
+    onPlay(index);
+  });
+
+  return {
+    get index() { return wrapIndex(step); },
+    update(choices, activeKey) {
+      labels.forEach((label, index) => {
+        const choice = choices[index];
+        const type = index < 4 ? 'Genre' : 'Similar to';
+        const active = !!choice && (choice.key === activeKey || !!activeKey?.startsWith(choice.key + '/'));
+        label.disabled = !choice;
+        label.setAttribute('aria-label', choice ? (index < 4 ? choice.name : `Similar to ${choice.name}`) : `${type} unavailable`);
+        label.setAttribute('aria-pressed', String(active));
+        label.querySelector('span').textContent = choice?.name || '';
+        paths[index].classList.toggle('is-active', active);
+        paths[index].classList.toggle('is-empty', !choice);
+      });
+      updateArrows();
+    }
+  };
 }
