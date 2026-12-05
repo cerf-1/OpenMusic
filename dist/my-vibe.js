@@ -110,8 +110,11 @@ export async function requestVibe(path, body, signal) {
   return response.json();
 }
 
-const sectorWidth = 45;
-const sectorCount = 8;
+const stationCount = 8;
+// Repeat the stations around the dial to keep neighboring labels visible on a wide arc.
+const sectorCount = stationCount * 2;
+const sectorWidth = 360 / sectorCount;
+const labelRadius = 182;
 const point = (radius, angle) => {
   const radians = angle * Math.PI / 180;
   return [200 + radius * Math.sin(radians), 200 - radius * Math.cos(radians)];
@@ -121,9 +124,9 @@ export const vibeWedges = Array.from({length:sectorCount}, (_, index) => {
   const angle = index * sectorWidth;
   const start = angle - sectorWidth / 2;
   const end = angle + sectorWidth / 2;
-  const [x,y] = point(157, angle);
+  const [x,y] = point(labelRadius, angle);
   const path = `M${point(194,start)} A194 194 0 0 1 ${point(194,end)} L${point(122,end)} A122 122 0 0 0 ${point(122,start)} Z`;
-  return {x:x / 4, y:y / 4, path};
+  return {x:x / 4, y:y / 4, path, choiceIndex:index % stationCount};
 });
 
 const wrapIndex = step => ((step % sectorCount) + sectorCount) % sectorCount;
@@ -131,18 +134,28 @@ const wrapIndex = step => ((step % sectorCount) + sectorCount) % sectorCount;
 export function bindVibeWheel(section, onTurn, onPlay) {
   const viewport = section.querySelector('.vibe-window');
   const disc = viewport.querySelector('.vibe-disc');
-  const labels = [...disc.querySelectorAll('button')];
+  const labels = [...disc.querySelectorAll('.vibe-sector')];
   const paths = [...disc.querySelectorAll('path')];
-  const arrows = [...section.querySelectorAll('[data-vibe-step]')];
   let step = 0, drag = null, suppressClick = false;
 
   function rotate(degrees) {
     disc.style.setProperty('--vibe-angle', `${degrees}deg`);
   }
 
-  function updateArrows() {
-    const canTurn = labels.some((label, index) => !label.disabled && index !== wrapIndex(step));
-    arrows.forEach(arrow => { arrow.disabled = !canTurn; });
+  const distanceFrom = (index, center) =>
+    wrapIndex(index - center + sectorCount / 2) - sectorCount / 2;
+
+  function updateCenter() {
+    const center = wrapIndex(step);
+    for (const [index, label] of labels.entries()) {
+      const distance = Math.abs(distanceFrom(index, center));
+      label.tabIndex = distance === 0 && !label.disabled ? 0 : -1;
+      label.setAttribute('aria-hidden', String(distance > 2));
+      label.classList.toggle('is-centered', distance === 0);
+      label.classList.toggle('is-near', distance === 1);
+      paths[index].classList.toggle('is-centered', distance === 0);
+    }
+    viewport.tabIndex = labels[center].disabled ? 0 : -1;
   }
 
   function turn(next, focus = false) {
@@ -150,30 +163,19 @@ export function bindVibeWheel(section, onTurn, onPlay) {
     step = next;
     rotate(-step * sectorWidth);
     const index = wrapIndex(step);
-    labels.forEach((label, slot) => {
-      label.tabIndex = slot === index ? 0 : -1;
-      paths[slot].classList.toggle('is-centered', slot === index);
-    });
-    updateArrows();
-    if (changed) onTurn(index);
-    if (focus) {
-      const target = labels[index].disabled ? arrows[1] : labels[index];
-      target.focus({preventScroll:true});
-    }
+    updateCenter();
+    if (changed) onTurn(vibeWedges[index].choiceIndex);
+    if (focus) (labels[index].disabled ? viewport : labels[index]).focus({preventScroll:true});
   }
 
   function advance(direction, focus = false) {
-    for (let distance = 1; distance < sectorCount; distance++) {
+    for (let distance = 1; distance < stationCount; distance++) {
       const next = step + direction * distance;
       if (!labels[wrapIndex(next)].disabled) {
         turn(next, focus);
         return;
       }
     }
-  }
-
-  for (const arrow of arrows) {
-    arrow.addEventListener('click', () => advance(Number(arrow.dataset.vibeStep)));
   }
 
   section.querySelector('.vibe-picker').addEventListener('keydown', event => {
@@ -184,11 +186,11 @@ export function bindVibeWheel(section, onTurn, onPlay) {
   });
 
   viewport.addEventListener('pointerdown', event => {
-    if (!event.isPrimary || event.button !== 0 || drag) return;
+    if (!event.isPrimary || event.button !== 0 || drag || event.target.closest('.vibe-subgenre-toggle')) return;
     suppressClick = false;
     drag = {
       id:event.pointerId, x:event.clientX, moved:false, travel:0,
-      pixelsPerSector:disc.offsetWidth * (157 / 400) * (Math.PI / 4)
+      pixelsPerSector:disc.offsetWidth * (labelRadius / 400) * (sectorWidth * Math.PI / 180)
     };
     event.target.setPointerCapture(event.pointerId);
   });
@@ -210,7 +212,7 @@ export function bindVibeWheel(section, onTurn, onPlay) {
     if (!moved) return;
     viewport.classList.remove('is-dragging');
     suppressClick = true;
-    const focus = labels.includes(document.activeElement);
+    const focus = document.activeElement === viewport || labels.includes(document.activeElement);
     const offset = Math.round(-travel);
     if (event.type !== 'pointerup' || Math.abs(travel) < .12) {
       turn(step);
@@ -235,26 +237,26 @@ export function bindVibeWheel(section, onTurn, onPlay) {
     if (!target) return;
     const index = Number(target.dataset.vibeIndex);
     if (labels[index].disabled) return;
-    const distance = wrapIndex(index - step + sectorCount / 2) - sectorCount / 2;
-    turn(step + distance, true);
-    onPlay(index);
+    turn(step + distanceFrom(index, step), true);
+    onPlay(vibeWedges[index].choiceIndex);
   });
 
   return {
-    get index() { return wrapIndex(step); },
+    get index() { return vibeWedges[wrapIndex(step)].choiceIndex; },
     update(choices, activeKey) {
       labels.forEach((label, index) => {
-        const choice = choices[index];
-        const type = index < 4 ? 'Genre' : 'Similar to';
+        const {choiceIndex} = vibeWedges[index];
+        const choice = choices[choiceIndex];
+        const type = choiceIndex < 4 ? 'Genre' : 'Similar to';
         const active = !!choice && (choice.key === activeKey || !!activeKey?.startsWith(choice.key + '/'));
         label.disabled = !choice;
-        label.setAttribute('aria-label', choice ? (index < 4 ? choice.name : `Similar to ${choice.name}`) : `${type} unavailable`);
+        label.setAttribute('aria-label', choice ? (choiceIndex < 4 ? choice.name : `Similar to ${choice.name}`) : `${type} unavailable`);
         label.setAttribute('aria-pressed', String(active));
         label.querySelector('span').textContent = choice?.name || '';
         paths[index].classList.toggle('is-active', active);
         paths[index].classList.toggle('is-empty', !choice);
       });
-      updateArrows();
+      updateCenter();
     }
   };
 }

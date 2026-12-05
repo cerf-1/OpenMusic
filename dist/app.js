@@ -4,7 +4,7 @@ import { FavoritesClient, favoriteIdentity, favoriteMetadata } from './favorites
 import { createArtworkWave } from './artwork-wave.js?v=9';
 import { AudioEngine, searchTracks, recommendTracks, discoverMusic } from './stream.js?v=13';
 import { discoverySeeds, diversifyByArtist, heardArtists, interleave, rankListening, recordListening } from './recommendations.js';
-import { bindVibeWheel, requestVibe, similarVibeTracks, vibeArtists, vibeGenres, vibeWedges } from './my-vibe.js?v=6';
+import { bindVibeWheel, requestVibe, similarVibeTracks, vibeArtists, vibeGenres, vibeWedges } from './my-vibe.js?v=7';
 import { createFullscreenLayout } from './fullscreen.js?v=12';
 import { createPlayerMaterial } from './liquid-glass.js?v=3';
 
@@ -214,23 +214,22 @@ function myVibeContent() {
     </div>
     <p class="vibe-status" role="status"></p>
     <div class="vibe-picker" role="group" aria-label="Vibe selection">
-      <div class="vibe-controls">
-        <button class="vibe-arrow" type="button" data-vibe-step="-1" aria-label="Previous vibe">${icon('right')}</button>
+      <div class="vibe-subgenres" id="vibe-subgenres" role="group" hidden></div>
+      <div class="vibe-window" role="group" aria-label="Vibe wheel" aria-keyshortcuts="ArrowLeft ArrowRight">
+        <div class="vibe-fog" aria-hidden="true"></div>
+        <div class="vibe-reel">
+          <div class="vibe-disc">
+            <svg viewBox="0 0 400 400" aria-hidden="true">
+              ${vibeWedges.map(({path},index)=>`<path data-vibe-index="${index}" d="${path}" />`).join('')}
+            </svg>
+            ${vibeWedges.map(({x,y,choiceIndex},index)=>`<button class="vibe-sector${index===0 ? ' is-centered' : ''}"
+              type="button" data-vibe-index="${index}" style="--vibe-x:${x}%;--vibe-y:${y}%" tabindex="-1" disabled>
+              <small>${choiceIndex<4 ? 'Genre' : 'Similar to'}</small><span></span>
+            </button>`).join('')}
+          </div>
+        </div>
         <button class="vibe-subgenre-toggle" type="button" data-action="toggle-vibe-subgenres"
           aria-controls="vibe-subgenres" aria-expanded="false" hidden>Subgenres ${icon('down')}</button>
-        <button class="vibe-arrow" type="button" data-vibe-step="1" aria-label="Next vibe">${icon('right')}</button>
-      </div>
-      <div class="vibe-subgenres" id="vibe-subgenres" role="group" hidden></div>
-      <div class="vibe-window">
-        <div class="vibe-disc">
-          <svg viewBox="0 0 400 400" aria-hidden="true">
-            ${vibeWedges.map(({path},index)=>`<path data-vibe-index="${index}" d="${path}" />`).join('')}
-          </svg>
-          ${vibeWedges.map(({x,y},index)=>`<button class="vibe-sector" type="button" data-vibe-index="${index}"
-            style="--vibe-x:${x}%;--vibe-y:${y}%" tabindex="${index===0 ? 0 : -1}" disabled>
-            <small>${index<4 ? 'Genre' : 'Similar to'}</small><span></span>
-          </button>`).join('')}
-        </div>
       </div>
     </div>
   </section>`;

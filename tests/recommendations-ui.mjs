@@ -271,19 +271,24 @@ try {
     const centered=name=>page.waitForFunction(name=>document.querySelector('.vibe-sector[tabindex="0"]')
       ?.getAttribute('aria-label')===name,name);
     await centered('Rock');
-    for(const name of ['Rock','Jazz','Electronic','Pop',...vibeLikes.map(song=>`Similar to ${song.artist}`)]){
-      assert.equal(await station(name).isEnabled(),true);
-    }
+    const labels=await page.locator('.vibe-sector:not(:disabled)').evaluateAll(items=>
+      [...new Set(items.map(item=>item.getAttribute('aria-label')))]);
+    assert.deepEqual(labels,['Rock','Jazz','Electronic','Pop',...vibeLikes.map(song=>`Similar to ${song.artist}`)]);
+    assert.equal(await station('Previous vibe').count(),0);
+    assert.equal(await station('Next vibe').count(),0);
 
     const layout=await page.locator('.my-vibe').evaluate(section=>{
       const bounds=selector=>document.querySelector(selector).getBoundingClientRect();
       const wheel=bounds('.vibe-window'), disc=bounds('.vibe-disc'), cover=bounds('.vibe-cover');
       const player=bounds('.player'), shell=section.getBoundingClientRect();
-      return {visible:wheel.height / disc.height, coverBottom:cover.bottom, wheelTop:wheel.top,
+      const reel=getComputedStyle(document.querySelector('.vibe-reel'));
+      return {visible:wheel.height / disc.height, diameter:disc.width, fog:reel.maskImage, coverBottom:cover.bottom, wheelTop:wheel.top,
         wheelBottom:wheel.bottom, playerTop:player.top, discCenter:disc.left+disc.width/2,
         shellCenter:shell.left+shell.width/2};
     });
-    assert(layout.visible > .15 && layout.visible < .35);
+    assert(layout.diameter >= 1240);
+    assert(layout.visible > .08 && layout.visible < .2);
+    assert.match(layout.fog,/linear-gradient.*linear-gradient/);
     assert(layout.coverBottom < layout.wheelTop);
     assert(layout.wheelBottom <= layout.playerTop + 1, JSON.stringify(layout));
     assert(Math.abs(layout.discCenter-layout.shellCenter)<1);
@@ -314,8 +319,9 @@ try {
     await close();
     assert(calls.some(call=>call.video_id===a.video_id && call.expanded));
 
+    await station(`Similar to ${a.artist}`).focus();
     for(const name of ['Pop','Electronic','Jazz','Rock']){
-      await station('Previous vibe').click();
+      await page.keyboard.press('ArrowLeft');
       await centered(name);
     }
     const toggle=station('Rock subgenres');
@@ -373,7 +379,8 @@ try {
       const cover=document.querySelector('.vibe-cover').getBoundingClientRect();
       const player=document.querySelector('.player').getBoundingClientRect();
       const {top,bottom}=wheel.getBoundingClientRect();
-      return cover.height>0 && cover.bottom<top && bottom<=player.top+1;
+      return cover.height>0 && cover.bottom<top && bottom<=player.top+1 &&
+        document.querySelector('.vibe-disc').offsetWidth>=700;
     }));
   },{
     touch:true,user:{id:4,name:'Touch listener'},recommend:()=>[],

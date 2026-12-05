@@ -15,7 +15,7 @@
 }
 
 .my-vibe {
-  --vibe-diameter: clamp(350px, min(54vw, 82dvh), 620px);
+  --vibe-diameter: clamp(840px, min(114vw, 175dvh), 1480px);
   display: grid;
   grid-template-rows: minmax(0, 1fr) auto auto;
   height: 100%;
@@ -26,7 +26,7 @@
   display: grid;
   place-items: center;
   min-height: 0;
-  margin: 0 0 16px;
+  margin-bottom: 16px;
 }
 
 .vibe-cover {
@@ -40,7 +40,7 @@
 
 .vibe-status {
   min-height: 1.4em;
-  margin: 0 0 8px;
+  margin: 0 0 4px;
   color: var(--text-2, #a5a5a5);
   text-align: center;
   font-size: .75rem;
@@ -51,63 +51,32 @@
   min-width: 0;
 }
 
-.vibe-controls {
-  display: grid;
-  grid-template-columns: 44px minmax(128px, auto) 44px;
-  justify-content: center;
-  align-items: center;
-  gap: 12px;
-}
-
-.vibe-controls button, .vibe-subgenres button {
-  min-height: 36px;
-  border: 1px solid #454545;
-  border-radius: 8px;
-  color: #eee;
-  background: #222;
-  font-size: .75rem;
-}
-
-.vibe-controls button:not([hidden]) {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-}
-
-.vibe-controls button:enabled:hover, .vibe-subgenres button:hover {
-  background: #353535;
-}
-
-.vibe-controls button:disabled {
-  opacity: .4;
-  cursor: default;
-}
-
-.vibe-controls svg {
-  width: 16px;
-  height: 16px;
-}
-
-.vibe-arrow:first-child svg { transform: rotate(180deg); }
-.vibe-arrow:last-child { grid-column: 3; }
-.vibe-subgenre-toggle[aria-expanded="true"] svg { transform: rotate(180deg); }
-
 .vibe-subgenres:not([hidden]) {
   display: flex;
   justify-content: center;
   flex-wrap: wrap;
-  gap: 6px;
-  margin: 8px 0 0;
+  gap: 0 14px;
+  margin: 0 0 8px;
 }
 
-.vibe-subgenres button { padding: 4px 10px; }
-.vibe-subgenres button[aria-pressed="true"] { border-color: #9dc5da; }
+.vibe-subgenres button {
+  min-height: 32px;
+  padding: 0 2px;
+  color: #b7b7b7;
+  font-size: .78rem;
+}
+
+.vibe-subgenres button:hover,
+.vibe-subgenres button[aria-pressed="true"] {
+  color: #fff;
+  text-decoration: underline;
+  text-underline-offset: .22em;
+}
 
 .vibe-window {
   position: relative;
-  height: calc(var(--vibe-diameter) * .27);
-  margin: 12px calc(-1 * var(--main-shell-gutter)) 0;
+  height: clamp(144px, 22dvh, 204px);
+  margin-inline: calc(-1 * var(--main-shell-gutter));
   overflow: clip;
   touch-action: pan-y;
   user-select: none;
@@ -115,6 +84,22 @@
 }
 
 .vibe-window.is-dragging, .vibe-window.is-dragging * { cursor: grabbing; }
+
+.vibe-fog {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(ellipse 52% 62% at 50% 63%, #adbbd113, transparent);
+}
+
+.vibe-reel {
+  position: absolute;
+  inset: 0;
+  mask-image:
+    linear-gradient(to right, transparent, #000 32%, #000 68%, transparent),
+    linear-gradient(to bottom, #000 42%, transparent 98%);
+  mask-composite: intersect;
+}
 
 .vibe-disc {
   --vibe-angle: 0deg;
@@ -125,7 +110,7 @@
   aspect-ratio: 1;
   translate: -50% 0;
   rotate: var(--vibe-angle);
-  transition: rotate 180ms ease-out;
+  transition: rotate 280ms cubic-bezier(.2,.8,.2,1);
 }
 
 .vibe-disc > svg {
@@ -136,56 +121,82 @@
 }
 
 .vibe-disc path {
-  fill: #252525;
-  stroke: #636363;
-  stroke-width: 1;
+  fill: #b6c8df12;
+  stroke: #b6c8df28;
+  stroke-width: .35;
   stroke-linejoin: round;
   pointer-events: visiblePainted;
+  transition: fill .25s ease;
 }
 
-.vibe-disc path.is-centered { fill: #363636; }
-.vibe-disc path.is-active { fill: #335367; stroke: #9dc5da; }
-.vibe-disc path.is-empty { fill: #171717; }
+.vibe-disc path.is-centered { fill: #b6c8df25; }
+.vibe-disc path.is-active { fill: #abc9ed38; }
+.vibe-disc path.is-empty { fill: #b6c8df06; }
 
 .vibe-sector {
   position: absolute;
   top: var(--vibe-y);
   left: var(--vibe-x);
-  width: 29%;
-  min-height: 42px;
+  width: clamp(125px, 19vw, 246px);
+  min-height: 48px;
   translate: -50% -50%;
   rotate: calc(-1 * var(--vibe-angle));
-  transition: rotate 180ms ease-out;
+  transition: rotate 280ms cubic-bezier(.2,.8,.2,1), opacity .25s ease, filter .25s ease;
   display: grid;
   place-content: center;
-  gap: 2px;
-  padding: 2px 6px;
+  gap: 3px;
+  padding: 3px 4px;
   border: 0;
-  border-radius: 8px;
   background: transparent;
   color: #fff;
   text-align: center;
-  line-height: 1.12;
-  cursor: pointer;
+  line-height: 1.05;
+  opacity: .18;
+  filter: blur(3px);
 }
 
-.vibe-sector:disabled { pointer-events: none; color: #929292; }
-.vibe-sector small { font-size: .625rem; color: #d3dae0; }
-.vibe-sector:disabled small { color: inherit; }
+.vibe-sector.is-near { opacity: .68; filter: blur(1px); }
+.vibe-sector.is-centered { opacity: 1; filter: none; }
+.vibe-sector:disabled { pointer-events: none; opacity: .25; }
+.vibe-sector:disabled:not(.is-centered) { opacity: 0; }
+
+.vibe-sector small {
+  color: #bdc3cf;
+  font-size: .69rem;
+}
+
 .vibe-sector span {
   display: -webkit-box;
   overflow: hidden;
   overflow-wrap: anywhere;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
-  font-size: clamp(.72rem, 1.25vw, .95rem);
-  font-weight: 700;
+  font-size: clamp(1.05rem, 2.25vw, 1.75rem);
+  font-weight: 750;
+  letter-spacing: -.035em;
 }
 .vibe-sector span:empty { display: none; }
 
-.vibe-sector:focus-visible,
-.vibe-picker button:focus-visible {
-  outline: 2px solid #b5d8e9;
+.vibe-subgenre-toggle:not([hidden]) {
+  position: absolute;
+  top: calc(var(--vibe-diameter) * .045 + 34px);
+  left: 50%;
+  translate: -50% 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 32px;
+  padding: 0 6px;
+  color: #bdc3cf;
+  font-size: .72rem;
+}
+
+.vibe-subgenre-toggle svg { width: 13px; height: 13px; }
+.vibe-subgenre-toggle[aria-expanded="true"] svg { rotate: 180deg; }
+.vibe-subgenre-toggle:hover { color: #fff; }
+
+.vibe-picker :focus-visible {
+  outline: 1px solid #b5d8e9;
   outline-offset: -2px;
 }
 
@@ -197,13 +208,16 @@
     min-height: 420px;
     padding-bottom: 162px;
   }
+
+  .vibe-window { height: clamp(126px, 19dvh, 152px); }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .vibe-disc, .vibe-sector { transition: none; }
+  .vibe-disc, .vibe-sector, .vibe-disc path { transition: none; }
 }
 
 @media (forced-colors: active) {
+  .vibe-reel { mask-image: none; }
   .vibe-disc path { fill: Canvas; stroke: CanvasText; }
   .vibe-disc path.is-centered { stroke: LinkText; }
   .vibe-disc path.is-active { fill: Highlight; }
