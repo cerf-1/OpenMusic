@@ -45,7 +45,7 @@ export function createRelativeSignal() {
   };
 }
 
-export function createArtworkWave(canvas, readState) {
+export function createArtworkWave(canvas, readState, {isVisible} = {}) {
   const ctx=canvas?.getContext('2d');
   if(!ctx)return {wake(){},destroy(){}};
   const reduced=matchMedia('(prefers-reduced-motion: reduce)');
@@ -53,7 +53,7 @@ export function createArtworkWave(canvas, readState) {
   let level=0,bass=0,hit=0;
   const relativeSignal=createRelativeSignal();
   let width=0,height=0,pad=0,radius=14,visualScale=1;
-  const fullscreen=canvas.classList.contains('cover-wave');
+  const largeCover=canvas.classList.contains('cover-wave');
   const bands=new Float32Array(96);
   const points=new Float32Array(192);
   const observer=new ResizeObserver(()=>{
@@ -63,13 +63,13 @@ export function createArtworkWave(canvas, readState) {
     ctx.setTransform(dpr,0,0,dpr,0,0);
     const image=canvas.parentElement.querySelector('img');
     pad=(width-image.clientWidth)/2;
-    // Scale fullscreen displacement, detail, stroke and glow with its cover.
+    // Scale large-cover displacement, detail, stroke and glow with its cover.
     // Keep the existing mini-player rendering at exactly its original scale.
-    visualScale=fullscreen?image.clientWidth/80:1;
+    visualScale=largeCover?image.clientWidth/80:1;
     radius=parseFloat(getComputedStyle(image).borderRadius)||12;
     wake();
   });
-  function visible(){return !document.hidden&&(canvas.classList.contains('cover-wave')||!document.body.classList.contains('has-fullscreen'));}
+  function visible(){return !document.hidden && (isVisible?.() ?? (largeCover || !document.body.classList.contains('has-fullscreen')));}
   function outline(expansion,detail){
     expansion*=.75;detail*=.75;
     const half=(width-2*pad)/2+2+expansion;

@@ -24,13 +24,13 @@ const similarId='UC'+'a'.repeat(22);
 const sameArtist={...r1,artist_credits:[{name:r1.artist,browse_id:similarId}],album:{id:'MPREb_test',title:'A Release'}};
 const release={...sameArtist.album,cover_link:r1.cover_link,artist_credits:sameArtist.artist_credits,tracks:[sameArtist,r2]};
 
-async function scenario(run, {recommend, user=null, likes=[], genres={}, genreTracks={}, touch=false}) {
+async function scenario(run, {recommend, user=null, likes=[], genres={}, genreTracks={}, touch=false, analysed=false}) {
   const page=await browser.newPage({viewport:touch?{width:390,height:844}:{width:1440,height:900},hasTouch:touch,isMobile:touch});
   page.setDefaultTimeout(6000);
   const calls=[],errors=[];
   const account={user,likes};
   page.on('pageerror',error=>errors.push(error.message));
-  await page.addInitScript(({a,manual})=>{
+  await page.addInitScript(({a,manual,analysed})=>{
     if(!localStorage.getItem('openmusic-playlists')){
       localStorage.setItem('openmusic-playlists',JSON.stringify([{name:'My Mix',tracks:[manual,a]}]));
     }
@@ -47,7 +47,20 @@ async function scenario(run, {recommend, user=null, likes=[], genres={}, genreTr
       advance(seconds){this.currentTime+=seconds;offset+=seconds*1000;}
       finish(){this.ended=true;this.paused=true;this.dispatchEvent(new Event('ended'));}
     };
-  },{a,manual});
+    if(analysed){
+      window.AudioContext=class {
+        sampleRate=48000;
+        createMediaElementSource(){return {connect(){}};}
+        createAnalyser(){
+          return {
+            context:this,frequencyBinCount:512,connect(){},
+            getFloatTimeDomainData(samples){samples.fill(.2);},
+            getFloatFrequencyData(samples){samples.fill(-18);}
+          };
+        }
+      };
+    }
+  },{a,manual,analysed});
   await page.route('**/api/v1/**',async route=>{
     const request=route.request(), path=new URL(request.url()).pathname;
     if(path.endsWith('/auth/me'))return route.fulfill(account.user
@@ -63,7 +76,8 @@ async function scenario(run, {recommend, user=null, likes=[], genres={}, genreTr
     if(path.endsWith('/search'))return route.fulfill({json:{items:[a,b,manual,sameArtist],page:1,has_more:false}});
     if(path.endsWith('/resolve')){
       const {video_id}=request.postDataJSON();
-      return route.fulfill({json:{stream_url:`${origin}/audio/${video_id}`,duration_seconds:180}});
+      return route.fulfill({json:{stream_url:`${origin}/audio/${video_id}`,duration_seconds:180,
+        ...(analysed ? {audio_path:`/api/v1/audio/${video_id}`} : {})}});
     }
     if(path.endsWith('/artist'))return route.fulfill({json:{name:r1.artist,header_image:'/assets/hero.png'}});
     if(path.endsWith('/vibe/genres')){
@@ -292,6 +306,17 @@ try {
     assert(layout.coverBottom < layout.wheelTop);
     assert(layout.wheelBottom <= layout.playerTop + 1, JSON.stringify(layout));
     assert(Math.abs(layout.discCenter-layout.shellCenter)<1);
+    const miniWave=page.locator('.mini-art-wave');
+    const vibeWave=page.locator('.vibe-cover-wave');
+    const activeWave=selector=>page.waitForFunction(selector=>
+      Number(document.querySelector(selector)?.dataset.level)>.25,selector);
+    assert.equal(await miniWave.isVisible(),false);
+    assert(await vibeWave.evaluate(canvas=>{
+      const cover=canvas.nextElementSibling.getBoundingClientRect();
+      const bounds=canvas.getBoundingClientRect();
+      const wheel=document.querySelector('.vibe-window').getBoundingClientRect();
+      return Math.abs(bounds.width / cover.width - 1.36)<.01 && bounds.bottom < wheel.top;
+    }));
 
     const rock=await station('Rock').boundingBox();
     const x=rock.x+rock.width/2, y=rock.y+rock.height/2;
@@ -314,6 +339,12 @@ try {
     }
     await page.keyboard.press('Enter');
     await nowPlaying(r1);
+    await activeWave('.vibe-cover-wave');
+    await page.locator('.mini-art-button').click();
+    await activeWave('.listening-room .cover-wave');
+    assert.equal(await vibeWave.isVisible(),false);
+    await page.locator('.fullscreen-back').click();
+    assert.equal(await vibeWave.isVisible(),true);
     await openQueue();
     await waitQueue(r1,r3,r2);
     await close();
@@ -341,9 +372,15 @@ try {
     await openQueue();
     await waitQueue(x1,x2);
     await close();
-
+    await nav('home');
+    await vibeWave.waitFor({state:'detached'});
+    assert.equal(await miniWave.isVisible(),true);
+    await activeWave('.mini-art-wave');
+    await nav('my-vibe');
+    await activeWave('.vibe-cover-wave');
+    assert.equal(await miniWave.isVisible(),false);
   },{
-    user:{id:3,name:'Vibe listener'},
+    analysed:true,user:{id:3,name:'Vibe listener'},
     likes:[...vibeLikes,old,r4].map(song=>({...song,source:'youtube',source_id:song.video_id})),
     genres:{[a.artist]:'Hard Rock',[b.artist]:'Jazz',[manual.artist]:'Dance',[found.artist]:'Pop',
       [old.artist]:'Pop-Rock',[r4.artist]:'Progressive Gothic Metal'},
@@ -375,15 +412,16 @@ try {
     await page.getByRole('button',{name:'Rock subgenres'}).tap();
     await page.getByRole('button',{name:'Pop Rock',exact:true}).tap();
     await nowPlaying(x4);
+    await page.waitForFunction(()=>Number(document.querySelector('.vibe-cover-wave')?.dataset.level)>.25);
     assert(await page.locator('.vibe-window').evaluate(wheel=>{
-      const cover=document.querySelector('.vibe-cover').getBoundingClientRect();
+      const cover=document.querySelector('.vibe-cover-wave').getBoundingClientRect();
       const player=document.querySelector('.player').getBoundingClientRect();
       const {top,bottom}=wheel.getBoundingClientRect();
       return cover.height>0 && cover.bottom<top && bottom<=player.top+1 &&
         document.querySelector('.vibe-disc').offsetWidth>=700;
     }));
   },{
-    touch:true,user:{id:4,name:'Touch listener'},recommend:()=>[],
+    analysed:true,touch:true,user:{id:4,name:'Touch listener'},recommend:()=>[],
     likes:[a,b].map(song=>({...song,source:'youtube',source_id:song.video_id})),
     genres:{[a.artist]:'Rock',[b.artist]:'Jazz'},genreTracks:{'Pop Rock':[x4]}
   });

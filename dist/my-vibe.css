@@ -29,14 +29,24 @@
   margin-bottom: 16px;
 }
 
+.vibe-art-stage {
+  position: relative;
+  isolation: isolate;
+  width: min(360px, 74cqi, calc(100cqb / 1.36));
+}
+
 .vibe-cover {
+  position: relative;
+  z-index: 1;
   display: block;
-  width: min(360px, 74cqi, 100cqb);
+  width: 100%;
   aspect-ratio: 1;
   object-fit: cover;
   border-radius: 12px;
   box-shadow: 0 16px 38px #0006;
 }
+
+body:has(.my-vibe) .mini-art-wave { visibility: hidden; }
 
 .vibe-status {
   min-height: 1.4em;
