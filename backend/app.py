@@ -46,7 +46,7 @@ app.include_router(accounts_router)
 @app.middleware('http')
 async def private_responses(request: Request, call_next):
     response = await call_next(request)
-    if request.url.path.startswith(('/api/v1/auth', '/api/v1/likes')):
+    if request.url.path.startswith(('/api/v1/auth', '/api/v1/likes', '/api/v1/follows')):
         response.headers['Cache-Control'] = 'no-store'
         response.headers['Referrer-Policy'] = 'no-referrer'
     return response

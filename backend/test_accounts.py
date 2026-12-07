@@ -43,7 +43,7 @@ def maria():
 @pytest.fixture(autouse=True)
 def clean():
     with database() as cursor:
-        for table in ['likes', 'sessions', 'users', 'oauth_states']:
+        for table in ['artist_follows', 'likes', 'sessions', 'users', 'oauth_states']:
             cursor.execute(f'DELETE FROM {table}')
 
 
@@ -164,6 +164,37 @@ def test_expired_state(oidc):
     with database() as cursor:
         cursor.execute('UPDATE oauth_states SET expires_at=UTC_TIMESTAMP()-INTERVAL 1 SECOND')
     assert client.get('/api/v1/auth/telegram/callback', params={'state':params['state'][0], 'code':'code'}).status_code == 401
+
+
+def test_youtube_album_likes_and_artist_follows_persist_per_account(oidc):
+    first, _ = login(oidc)
+    other_device, _ = login(oidc)
+    second, _ = login(oidc, 'second-user')
+    album = '/api/v1/likes/album/youtube/MPREb_release'
+    browse_id = 'UC' + 'a' * 22
+    follows = '/api/v1/follows'
+    artist = f'{follows}/{browse_id}'
+    metadata = {'name': 'Sora', 'cover': './assets/hero.png'}
+
+    assert TestClient(app.app).get(follows).status_code == 401
+    assert first.put(artist, json=metadata, headers={'X-CSRF-Token': 'wrong'}).status_code == 403
+    assert first.put(f'{follows}/invalid', json=metadata).status_code == 422
+    assert first.put(artist, json={**metadata, 'cover': 'http://example.test/cover.png'}).status_code == 422
+    for _ in range(2):
+        assert first.put(album, json=BODY).status_code == 200
+        assert first.put(artist, json=metadata).status_code == 200
+    assert other_device.get(follows).json() == {
+        'items': [{**metadata, 'browse_id': browse_id}], 'has_more': False,
+    }
+    assert other_device.get('/api/v1/likes?type=album').json()['items'][0]['source_id'] == 'MPREb_release'
+    assert second.delete(artist).status_code == 204
+    assert second.delete(album).status_code == 204
+    assert second.get(follows).json()['items'] == []
+    assert second.get('/api/v1/likes?type=album').json()['items'] == []
+    assert first.delete(artist).status_code == 204
+    assert first.delete(album).status_code == 204
+    assert other_device.get(follows).json()['items'] == []
+    assert other_device.get('/api/v1/likes?type=album').json()['items'] == []
 
 
 def test_likes_isolation_idempotency_and_sessions(oidc):

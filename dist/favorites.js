@@ -29,11 +29,14 @@ export class FavoritesClient {
     this.csrf = data.csrf_token;
     return data.user;
   }
-  async list(type) {
+  list(type) { return this.listPages('/likes', {type}); }
+  listFollows() { return this.listPages('/follows'); }
+  async listPages(path, params = {}) {
     const items = [];
     let more = true;
     while (more) {
-      const page = await this.request(`/likes?type=${type}&limit=100&offset=${items.length}`);
+      const query = new URLSearchParams({...params, limit: 100, offset: items.length});
+      const page = await this.request(`${path}?${query}`);
       items.push(...page.items);
       more = page.has_more;
     }
@@ -44,6 +47,12 @@ export class FavoritesClient {
   }
   remove(type, source, id) {
     return this.request(`/likes/${type}/${source}/${encodeURIComponent(id)}`, {method: 'DELETE'});
+  }
+  follow(id, metadata) {
+    return this.request(`/follows/${encodeURIComponent(id)}`, {method: 'PUT', body: metadata});
+  }
+  unfollow(id) {
+    return this.request(`/follows/${encodeURIComponent(id)}`, {method: 'DELETE'});
   }
   logout() { return this.request('/auth/logout', {method: 'POST'}); }
 }
