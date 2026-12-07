@@ -56,9 +56,9 @@ try {
   user={id:1,name:'Test Listener',username:'listener'};
   saved.track=[{type:'track',source:'youtube',source_id:'Abcdefghijk',title:'Saved YouTube',artist:'Remote Artist',cover:'https://i.ytimg.com/vi/Abcdefghijk/mqdefault.jpg',duration_seconds:123}];
   await page.reload();
-  const profile=page.locator('.topbar').getByRole('button',{name:'Test Listener',exact:true});
+  const profile=page.locator('.sidebar').getByRole('button',{name:'Test Listener',exact:true});
   await profile.waitFor();
-  assert.equal(await profile.textContent(),'T');
+  assert.equal(await profile.locator('.profile-avatar').textContent(),'T');
   await page.locator('[data-action="navigate"][data-view="liked"]').first().click();
   await page.getByText('Saved YouTube',{exact:true}).waitFor();
   await page.locator('.track-text').click();

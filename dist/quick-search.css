@@ -34,7 +34,27 @@
   font-size: 14px;
   font-weight: 700;
 }
-.profile-avatar:hover { background: #484848; }
+.topbar-actions > .profile-avatar { display: none; }
+button.profile-avatar:hover, .user-profile:hover .profile-avatar { background: #484848; }
+
+.user-profile {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  margin-top: auto;
+  padding: 21px 6px 2px;
+  border-top: 1px solid #292929;
+  color: #e4e4e4;
+  text-align: left;
+  font-size: 13px;
+  font-weight: 750;
+}
+.user-profile .profile-avatar { width: 35px; height: 35px; font-size: 13px; }
+.profile-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.user-profile [data-icon] { flex: 0 0 auto; margin-left: auto; color: var(--accent); }
+.user-profile svg { width: 15px; height: 15px; }
 
 .quick-search-slot {
   --quick-search-surface: #232323;
@@ -140,6 +160,7 @@
   :root { --topbar-height: 60px; }
   .topbar .breadcrumb { display: none; }
   .topbar-actions { margin-left: auto; }
+  .topbar-actions > .profile-avatar { display: grid; }
   .topbar-actions:has(.topbar-auth:not([hidden])) { width: 100%; }
   .topbar-actions:has(.topbar-auth:not([hidden])) .quick-search-slot {
     position: relative;

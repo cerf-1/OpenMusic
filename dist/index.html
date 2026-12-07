@@ -13,9 +13,9 @@
   <link rel="stylesheet" href="./style.css?v=7" />
   <link rel="stylesheet" href="./refinement.css?v=25" />
   <link rel="stylesheet" href="./liquid-glass.css?v=4" />
-  <link rel="stylesheet" href="./fullscreen.css?v=19" />
+  <link rel="stylesheet" href="./fullscreen.css?v=20" />
   <link rel="stylesheet" href="./artwork-wave.css?v=2" />
-  <link rel="stylesheet" href="./quick-search.css?v=13" />
+  <link rel="stylesheet" href="./quick-search.css?v=14" />
   <link rel="stylesheet" href="./artists.css?v=9" />
 </head>
 <body>
@@ -30,6 +30,11 @@
       <button class="collection-item" data-action="navigate" data-view="liked"><span class="collection-cover liked-cover" data-icon="heart"></span><span>Liked Songs<small id="liked-count">0 tracks</small></span></button>
       <div id="custom-playlists"></div>
     </nav>
+    <button type="button" class="user-profile" data-action="profile">
+      <span class="profile-avatar" aria-hidden="true">G</span>
+      <span class="profile-name">Guest</span>
+      <span data-icon="chevrons" aria-hidden="true"></span>
+    </button>
   </aside>
 
   <main class="main-shell">
@@ -67,6 +72,6 @@
 
   <nav class="mobile-nav" aria-label="Mobile navigation"><button data-action="navigate" data-view="home" class="active"><span data-icon="search"></span>Search</button><button data-action="navigate" data-view="library"><span data-icon="library"></span>Library</button></nav>
   <div id="overlay-root"></div>
-  <script type="module" src="./app.js?v=58"></script>
+  <script type="module" src="./app.js?v=60"></script>
 </body>
 </html>
