@@ -35,22 +35,26 @@ try {
   const signIn=page.getByRole('dialog',{name:'Sign in'});
   const telegram=signIn.getByRole('button',{name:'Sign in with Telegram',exact:true});
   const guest=page.getByRole('button',{name:'Guest',exact:true});
-  const breadcrumb=await page.locator('#breadcrumb').textContent();
-  await guest.click();
-  await telegram.waitFor();
-  assert.equal(await telegram.locator('svg').count(),1);
-  assert.equal(await page.locator('#breadcrumb').textContent(),breadcrumb);
-  await page.keyboard.press('Escape');
-  await signIn.waitFor({state:'hidden'});
-  assert.equal(await guest.evaluate(button=>button===document.activeElement),true);
+  const expectTelegramLogin=async button=>{
+    const [request]=await Promise.all([
+      page.waitForRequest(request=>new URL(request.url()).pathname==='/api/v1/auth/telegram/start'),
+      button.click()
+    ]);
+    assert.equal(request.isNavigationRequest(),true);
+    await signIn.waitFor({state:'hidden'});
+  };
+  await expectTelegramLogin(guest);
+  const heart=page.locator('.player-like');
   const search=async()=>{
-    await page.locator('.nav-item[data-view=search]').click();
-    await page.locator('#search-input').fill('Search song');
-    await page.locator('#resolve-form [type=submit]').click();
+    const input=page.locator('#quick-search-input');
+    await input.fill('Search song');
+    await input.press('Enter');
+    await page.getByRole('button',{name:'Play Search song by Artist',exact:true}).click();
   };
   await search();
-  await page.locator('#search-results [data-action=like]').click();
+  await heart.click();
   await telegram.waitFor();
+  assert.equal(await telegram.locator('svg').count(),1);
   assert.equal(saved.track.length,0);
   // Enter an account with a persisted YouTube favorite; no search is needed.
   user={id:1,name:'Test Listener',username:'listener'};
@@ -65,15 +69,19 @@ try {
   await page.waitForFunction(()=>document.querySelector('#player-title').textContent==='Saved YouTube');
   assert.deepEqual(resolveCalls.filter(call=>call.video_id==='Abcdefghijk'),[{video_id:'Abcdefghijk'}]);
   // Failed saves leave the old state and display an error next to the action.
+  const topbar=page.locator('.topbar');
+  assert.equal(await topbar.isVisible(),false);
+  await page.keyboard.press('Control+k');
+  assert.equal(await topbar.isVisible(),true);
+  assert.equal(await page.locator('#quick-search-input').evaluate(input=>document.activeElement===input),true);
   await search();
   failSave=true;
-  const heart=page.locator('#search-results [data-action=like]');
   await heart.click();
-  await page.locator('#search-results .favorite-error').waitFor();
+  await page.locator('.player .favorite-error').waitFor();
   assert.equal(await heart.getAttribute('aria-pressed'),'false');
   failSave=false;
   await heart.click();
-  await page.waitForFunction(()=>document.querySelector('#search-results [data-action=like]').getAttribute('aria-pressed')==='true');
+  await page.waitForFunction(()=>document.querySelector('.player-like').getAttribute('aria-pressed')==='true');
   await profile.click();
   await page.getByRole('button',{name:'Sign out',exact:true}).click();
   await page.getByRole('button',{name:'Guest',exact:true}).waitFor();
@@ -83,15 +91,13 @@ try {
   await page.locator('.nav-item[data-view="library"]').click();
   await page.getByRole('heading',{name:'Your Library'}).waitFor();
   assert.equal(await page.getByRole('button',{name:'Liked Albums'}).count(),0);
-  // The mobile guest control opens the same dialog and Telegram endpoint.
+  // The mobile guest control also starts Telegram login directly.
   await page.setViewportSize({width:390,height:844});
-  await page.getByRole('button',{name:'Guest',exact:true}).click();
-  await telegram.waitFor();
+  assert.equal(await topbar.isVisible(),false);
+  await page.locator('.mobile-nav [data-view="home"]').click();
+  assert.equal(await topbar.isVisible(),true);
   if(process.env.UI_SCREENSHOT_DIR)await page.screenshot({animations:'disabled',path:`${process.env.UI_SCREENSHOT_DIR}/openmusic-mobile.png`});
-  await Promise.all([
-    page.waitForRequest(request=>new URL(request.url()).pathname==='/api/v1/auth/telegram/start'),
-    telegram.click()
-  ]);
+  await expectTelegramLogin(guest);
   assert.deepEqual(errors,[]);
   console.log('Browser account regression passed: guest, restored YouTube/resolver, failed save, retry, logout, mobile.');
   await context.close();

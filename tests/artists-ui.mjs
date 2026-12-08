@@ -34,6 +34,7 @@ try {
   });
   await page.goto(process.env.UI_TEST_ORIGIN || 'http://127.0.0.1:4173');
   const quickInput=page.locator('#quick-search-input');
+  const topbar=page.locator('.topbar');
   const quickLinks=page.locator('.quick-search-track a');
   async function search(query){
     await quickInput.fill(query);
@@ -44,6 +45,7 @@ try {
   await search('remote');
   await quickLinks.click();
   assert.equal(await page.locator('#artist-title').textContent(),'Remote <Artist>');
+  assert.equal(await topbar.isVisible(),false);
   await page.getByRole('button',{name:'Retry',exact:true}).waitFor();
   assert.equal(await page.locator('.artist-header-image').count(),0);
   failHeader=false;await page.getByRole('button',{name:'Retry',exact:true}).click();
@@ -57,15 +59,13 @@ try {
       const bounds=selector=>document.querySelector(selector).getBoundingClientRect().toJSON();
       return {
         hero:bounds('.artist-hero'), image:bounds('.artist-header-image'),
-        bar:bounds('.topbar'), shell:bounds('.main-shell'), actions:bounds('.artist-actions'),
+        shell:bounds('.main-shell'), actions:bounds('.artist-actions'),
         overflow:document.documentElement.scrollWidth>innerWidth
       };
     });
     assert.equal(layout.hero.left,layout.shell.left);
     assert.equal(layout.hero.right,width);
-    assert.equal(layout.hero.top,layout.bar.bottom);
-    assert.equal(layout.hero.left,layout.bar.left);
-    assert.equal(layout.hero.right,layout.bar.right);
+    assert.equal(layout.hero.top,layout.shell.top);
     assert.deepEqual(layout.image,layout.hero);
     assert.ok(layout.hero.height<=(width<=720?340:400));
     assert.equal(layout.hero.bottom,layout.actions.top);
@@ -84,6 +84,7 @@ try {
   await page.locator('.small-modal [data-action="open-artist"]').click();
   assert.equal(await page.locator('[role="dialog"]').count(),0);
   await page.locator('[data-action="artist-back"]').click();
+  assert.equal(await topbar.isVisible(),true);
   assert.equal(await quickInput.inputValue(),'remote');
   await search('remote');
   assert.equal(await page.locator('.quick-search-track strong').textContent(),'First song');
@@ -126,6 +127,7 @@ try {
   });
   await directPage.goto(new URL(direct,page.url()).href);
   assert.equal(await directPage.locator('#artist-title').textContent(),'madk1d');
+  assert.equal(await directPage.locator('.topbar').isVisible(),false);
   await directPage.close();
   assert.deepEqual(errors,[]);
   console.log('Artist browser regression passed: navigation, responsive layout, remote retry/filtering, search restoration, menus.');

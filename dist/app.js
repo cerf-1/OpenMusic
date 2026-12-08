@@ -73,6 +73,7 @@ state.playlists=Array.isArray(savedLists)?savedLists.filter(p=>typeof p?.name===
   tracks:p.tracks.filter(t=>/^[A-Za-z0-9_-]{11}$/.test(t?.video_id || '')&&typeof t.title==='string').map(registerTrack)
 })):[];
 const content=document.querySelector('#content');
+const topbar=document.querySelector('.topbar');
 const overlayRoot=document.querySelector('#overlay-root');
 const formatTime = n => `${Math.floor(n/60)}:${String(Math.floor(n%60)).padStart(2,'0')}`;
 function persist() {
@@ -200,7 +201,11 @@ function libraryContent() { return `<section class="library-page"><h1 class="pag
 function likedContent() { const ids=[...state.likes]; return `<section class="library-page"><div class="collection-heading"><div class="large-heart">${icon('heart')}</div><div><p class="modal-eyebrow">YOUR COLLECTION</p><h1>Liked Songs</h1><p>${ids.length} ${trackWord(ids.length)}${state.user?' · Saved for you':''}</p></div></div>${ids.length?`<div class="library-actions"><button class="pill-button primary" data-action="play-liked">${icon('play')}Play liked songs</button></div>${trackTable(ids)}`:`<div class="empty-state"><span>${icon('heart')}</span><h2>Your favorites live here.</h2><p>Like a track to keep it close.</p><button class="pill-button primary" data-action="navigate" data-view="home">Explore music ${icon('arrow')}</button></div>`}</section>`; }
 function trackWord(n) { return n===1?'track':'tracks'; }
 function trackTable(ids) { return `<div class="track-table"><div class="table-labels"><span>#</span><span>TITLE</span><span>TIME</span></div>${ids.map((id,i)=>trackRow(id,i,{table:true})).join('')}</div>`; }
-function navigate(view) { setArtistLocation(null);cancelArtistLoad();artistHistory=[];closeQuickSearch();closeOverlay(false);state.view=view;const templates={home:homeContent,library:libraryContent,liked:likedContent}; content.innerHTML=(templates[view]||homeContent)();document.querySelectorAll('.nav-item,.mobile-nav button').forEach(el=>el.classList.toggle('active',el.dataset.view===(view==='liked'?'library':view)));const labels={home:'SEARCH',library:'LIBRARY',liked:'LIKED SONGS'};document.querySelector('#breadcrumb').innerHTML=`${labels[view]||'SEARCH'}`;window.scrollTo({top:0,behavior:'instant'});refreshFavoriteButtons();if(view==='home')loadHomeRadio(); }
+function setView(view) {
+  state.view=view;
+  topbar.hidden=view!=='home';
+}
+function navigate(view) { setArtistLocation(null);cancelArtistLoad();artistHistory=[];closeQuickSearch();closeOverlay(false);setView(view);const templates={home:homeContent,library:libraryContent,liked:likedContent}; content.innerHTML=(templates[view]||homeContent)();document.querySelectorAll('.nav-item,.mobile-nav button').forEach(el=>el.classList.toggle('active',el.dataset.view===(view==='liked'?'library':view)));window.scrollTo({top:0,behavior:'instant'});refreshFavoriteButtons();if(view==='home')loadHomeRadio(); }
 function updateSidebar() { document.querySelector('#liked-count').textContent=`${state.likes.size} ${trackWord(state.likes.size)}`;document.querySelector('#custom-playlists').innerHTML=state.playlists.map((p,i)=>`<button class="collection-item" data-action="custom-playlist" data-id="${i}"><span class="collection-cover">${icon('music')}</span><span>${esc(p.name)}<small>${p.tracks.length} ${trackWord(p.tracks.length)}</small></span></button>`).join(''); }
 let artistHistory=[], artistController=null, artistHeaderController=null;
 const artistHeaders=new Map();
@@ -245,9 +250,9 @@ function openArtist(name,browseId) {
   const a=artistProfile(name,tracks,[],{browseId,allowEmpty:true});if(!a)return;
   if(state.view==='artist'&&currentArtist()?.key===(a.browseId || a.key)){closeOverlay();return;}
   cancelArtistLoad();closeQuickSearch();
-  artistHistory.push({view:state.view,artist:state.artist,scroll:window.scrollY,breadcrumb:document.querySelector('#breadcrumb').textContent});
-  closeOverlay(false);state.view='artist';state.artist={name:a.name,browseId:a.browseId};setArtistLocation(state.artist);
-  content.innerHTML=artistContent();document.querySelector('#breadcrumb').textContent='ARTIST';
+  artistHistory.push({view:state.view,artist:state.artist,scroll:window.scrollY});
+  closeOverlay(false);setView('artist');state.artist={name:a.name,browseId:a.browseId};setArtistLocation(state.artist);
+  content.innerHTML=artistContent();
   document.querySelectorAll('.nav-item,.mobile-nav button').forEach(el=>el.classList.remove('active'));
   window.scrollTo({top:0,behavior:'instant'});content.focus({preventScroll:true});updatePlayback();
   loadArtistHeader();
@@ -255,10 +260,9 @@ function openArtist(name,browseId) {
 }
 function backFromArtist() {
   cancelArtistLoad();const previous=artistHistory.pop();if(!previous){navigate('home');return;}
-  closeOverlay(false);state.view=previous.view;state.artist=previous.artist;setArtistLocation(state.view==='artist'?state.artist:null);
+  closeOverlay(false);setView(previous.view);state.artist=previous.artist;setArtistLocation(state.view==='artist'?state.artist:null);
   const templates={home:homeContent,library:libraryContent,liked:likedContent,artist:artistContent};
   content.innerHTML=templates[state.view]();
-  document.querySelector('#breadcrumb').textContent=previous.breadcrumb;
   document.querySelectorAll('.nav-item,.mobile-nav button').forEach(el=>el.classList.toggle('active',el.dataset.view===(state.view==='liked'?'library':state.view)));
   updatePlayback();
   window.scrollTo({top:previous.scroll,behavior:'instant'});content.focus({preventScroll:true});
@@ -349,6 +353,7 @@ function closeQuickSearch(restoreFocus=false) {
 }
 function openQuickSearch() {
   if(state.overlay)return;
+  if(state.view!=='home')navigate('home');
   quickInput.focus({preventScroll:true});
 }
 function renderQuickResults(ids, message, page=1, hasMore=false) {
@@ -927,8 +932,8 @@ const actions={
   'play-custom':el=>{const ids=state.playlists[Number(el.dataset.id)].tracks;playWithRadio(ids[0],ids);},
   'add-current-custom':el=>addToCustom(Number(el.dataset.id),state.current),
   'add-track-custom':el=>addToCustom(Number(el.dataset.id),Number(el.dataset.track)),
-  profile:showProfile,
-  login:()=>{window.location.href=`${API_BASE}/api/v1/auth/telegram/start`;},
+  profile:()=>state.user?showProfile():startTelegramLogin(),
+  login:startTelegramLogin,
   logout:logoutAccount,
   'retry-account':loadAccount,
   about:()=>smallModal('About OpenMusic',`<p>Search YouTube Music, save liked songs to your Telegram account, and create playlists on this device.</p>`)
@@ -1081,6 +1086,9 @@ async function loadAccount() {
     if(epoch!==state.authEpoch)return;
     state.authError=error.message;renderAccount();
   } finally {state.favoritesBusy=false;refreshFavoriteButtons();}
+}
+function startTelegramLogin() {
+  window.location.href=`${API_BASE}/api/v1/auth/telegram/start`;
 }
 function showProfile() {
   if(!state.user){
