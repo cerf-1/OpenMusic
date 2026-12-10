@@ -12,6 +12,8 @@ const song={video_id:'abc12345678',title:'Night Train',artist:artist.name,
 const album={id:'MPREb_library',title:'Night Lines',cover_link:'./assets/cover-night.jpg',
   artist_credits:song.artist_credits,tracks:[song]};
 const likes={track:[],album:[]};
+const playlists=new Map();
+let history={};
 let followed=[], signedIn=true, searchCalls=0, failAlbumLoad=false, failFollow=false;
 const page=await browser.newPage({viewport:{width:1440,height:900}});
 page.setDefaultTimeout(7500);
@@ -20,11 +22,14 @@ page.on('pageerror',error=>errors.push(error.message));
 await page.addInitScript(({song,user})=>{
   const now=Date.now();
   const day=Math.floor((now-new Date(now).getTimezoneOffset()*60000)/86400000);
-  localStorage.setItem(`openmusic-listening-v1:account-${user.id}`,JSON.stringify({history:{
-    [song.video_id]:{track:song,lastPlayed:now,days:{[day]:1}},
-    guestSecret:{track:{...song,video_id:'00000000old',title:'Old first'},lastPlayed:now-60000,days:{[day]:1}}
-  }}));
-  localStorage.setItem('openmusic-playlists',JSON.stringify([{name:'Morning mix',tracks:[song]}]));
+  if(!sessionStorage.getItem('seeded')){
+    localStorage.setItem(`openmusic-listening-v1:account-${user.id}`,JSON.stringify({history:{
+      [song.video_id]:{track:song,lastPlayed:now,days:{[day]:1}},
+      older:{track:{...song,video_id:'00000000old',title:'Old first'},lastPlayed:now-60000,days:{[day]:1}}
+    }}));
+    localStorage.setItem('openmusic-playlists',JSON.stringify([{name:'Morning mix',tracks:[song]}]));
+    sessionStorage.setItem('seeded','1');
+  }
   window.audioPlayCalls=0;
   window.Audio=class extends EventTarget {
     constructor(){super(); this.paused=true; this.currentTime=0;}
@@ -42,6 +47,18 @@ await page.route('**/api/v1/**',async route=>{
     return signedIn ? response({user,csrf_token:'test'}) : response({},401);
   }
   if(path.endsWith('/auth/logout')){signedIn=false;return route.fulfill({status:204});}
+  if(path.endsWith('/listening/import')){
+    history=Object.fromEntries(request.postDataJSON().items.map(entry=>[entry.track.video_id,entry]));
+    return response({history,on_repeat:[]});
+  }
+  if(path.endsWith('/listening'))return response({history,on_repeat:[]});
+  if(path.endsWith('/playlists'))return response({items:[...playlists.values()]});
+  if(path.includes('/playlists/')){
+    assert.equal(request.headers()['x-csrf-token'],'test');
+    const id=path.split('/').at(-1);
+    playlists.set(id,{id,...request.postDataJSON()});
+    return route.fulfill({status:204});
+  }
   if(path.endsWith('/likes'))return response({items:likes[url.searchParams.get('type')],has_more:false});
   if(path.includes('/likes/')){
     const [type,source,source_id]=path.split('/').slice(-3);
@@ -78,6 +95,13 @@ try {
   assert.equal(await page.locator('script[type="module"][src^="./app.js"]').count(),1);
   await library();
   await heading('Your Library');
+  await page.locator('.user-profile').click();
+  await page.getByRole('menuitem',{name:'Settings',exact:true}).click();
+  await page.getByRole('button',{name:'Import playlists from this device'}).click();
+  await page.getByRole('button',{name:'Import playlists from this device'}).waitFor({state:'hidden'});
+  assert.equal(await page.evaluate(()=>localStorage.getItem('openmusic-playlists')),null);
+  await library();
+  await page.locator('#custom-playlists .collection-item').filter({hasText:'Morning mix'}).waitFor();
   const results=page.locator('#library-results');
   await results.getByText(song.title,{exact:true}).waitFor();
   assert.deepEqual(await results.locator('[data-library-tracks="recent"] .track-title').allTextContents(),['Night Train','Old first']);
@@ -92,6 +116,12 @@ try {
   await page.waitForFunction(()=>document.querySelector('#player-title').textContent==='Night Train' &&
     document.body.classList.contains('is-playing'));
   assert.equal(await page.evaluate(()=>window.audioPlayCalls),1);
+  await page.locator('.sidebar [data-action="new-playlist"]').click();
+  await page.getByRole('textbox',{name:'Playlist name'}).fill('Night ride');
+  await page.getByRole('dialog').getByRole('button',{name:'Create playlist'}).click();
+  await heading('Night ride');
+  await page.getByRole('dialog').getByText(song.title,{exact:true}).waitFor();
+  await close();
   await results.getByRole('button',{name:'Like track',exact:true}).first().click();
   await filter('Songs');
   await results.getByText(song.title,{exact:true}).waitFor();
@@ -118,6 +148,7 @@ try {
   failAlbumLoad=true;
   await page.reload();
   await library();
+  await page.locator('#custom-playlists .collection-item').filter({hasText:'Night ride'}).waitFor();
   await filter('Albums');
   await albumOpen();
   await page.getByText('Could not load album tracks.').waitFor();
@@ -142,7 +173,7 @@ try {
   await page.locator('.user-profile').click();
   await page.getByRole('menuitem',{name:'Log Out',exact:true}).click();
   await filter('All');
-  await results.getByRole('button',{name:/Morning mix/}).waitFor();
+  assert.equal(await results.getByRole('button',{name:/Morning mix/}).count(),0);
   assert.equal(await results.getByText(song.title,{exact:true}).count(),0);
   await results.getByRole('button',{name:'Sign in',exact:true}).click();
   await page.getByRole('button',{name:'Sign in with Telegram',exact:true}).waitFor();

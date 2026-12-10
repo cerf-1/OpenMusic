@@ -5,12 +5,20 @@ const {chromium}=await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const browser=await chromium.launch({executablePath:process.env.CHROME_PATH || '/usr/bin/google-chrome',headless:true,args:['--no-sandbox']});
 try {
 const page=await browser.newPage({viewport:{width:1440,height:1000}});
-await page.addInitScript(()=>localStorage.setItem('openmusic-playlists',JSON.stringify([{name:'Test playlist',tracks:[]}])));
+const playlist={id:'eafc1000-403b-400a-8bae-97f38b32ac23',name:'Test playlist',tracks:[]};
 const errors=[];page.on('pageerror',e=>errors.push(e.message));
 const first={video_id:'Abcdefghijk',title:'First song',artist:'First Artist',duration_seconds:180,cover_link:'/assets/hero.png'};
 const second={...first,video_id:'Lmnopqrstuv',title:'Second song',artist:'Second Artist'};
 await page.route('**/api/v1/**',route=>{
   const path=new URL(route.request().url()).pathname;
+  if(path.endsWith('/auth/me'))return route.fulfill({json:{user:{id:1,name:'Listener'},csrf_token:'test'}});
+  if(path.endsWith('/likes') || path.endsWith('/follows'))return route.fulfill({json:{items:[],has_more:false}});
+  if(path.endsWith('/listening'))return route.fulfill({json:{history:{},on_repeat:[]}});
+  if(path.endsWith('/playlists'))return route.fulfill({json:{items:[playlist]}});
+  if(path.endsWith(`/playlists/${playlist.id}/tracks`)){
+    playlist.tracks.push(route.request().postDataJSON());
+    return route.fulfill({status:204});
+  }
   if(path.endsWith('/search'))return route.fulfill({json:{items:[first],page:1,has_more:false}});
   if(path.endsWith('/recommendations'))return route.fulfill({json:{items:[second]}});
   if(path.endsWith('/resolve'))return route.fulfill({json:{stream_url:'/audio-fixture.wav',duration_seconds:180}});
@@ -108,10 +116,11 @@ await menuButton.click();
 await page.locator('.fullscreen-context').click();
 assert.equal(await dropdown.isVisible(),false);
 await menuButton.click();
+const added=page.waitForResponse(response=>response.url().endsWith(`/playlists/${playlist.id}/tracks`));
 await dropdown.getByRole('button',{name:'Test playlist'}).click();
+await added;
 assert.equal(await dropdown.isVisible(),false);
 assert.equal(await page.locator('.listening-room').isVisible(),true);
-const playlist=await page.evaluate(()=>JSON.parse(localStorage.getItem('openmusic-playlists'))[0]);
 assert.equal(playlist.tracks[0].title,await page.locator('#full-title').textContent());
 await menuButton.click();
 await dropdown.getByRole('button',{name:'Play next'}).click();

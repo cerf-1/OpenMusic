@@ -25,7 +25,8 @@ try {
     }
     if(path.endsWith('/resolve')){resolveCalls.push(request.postDataJSON());return json(route,502,{error:{message:'Test stream unavailable'}});}
     if(path.endsWith('/search'))return json(route,200,{items:[{video_id:'Zbcdefghijk',title:'Search song',artist:'Artist',duration_seconds:125}],has_more:false,page:1});
-    if(path.endsWith('/recommendations')||path.endsWith('/follows'))return json(route,200,{items:[]});
+    if(path.endsWith('/listening'))return json(route,200,{history:{},on_repeat:[]});
+    if(path.endsWith('/recommendations')||path.endsWith('/follows')||path.endsWith('/playlists'))return json(route,200,{items:[]});
     if(path.endsWith('/discovery'))return json(route,200,{artists:[],albums:[]});
     if(path==='/api/v1/likes')return json(route,200,{items:saved[url.searchParams.get('type')],has_more:false});
     if(path.startsWith('/api/v1/likes/')){

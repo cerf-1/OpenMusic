@@ -4,12 +4,12 @@ const DAY = 86400000;
 const HISTORY_DAYS = 30;
 const MAX_HISTORY = 250;
 
-function localDay(now) {
-  return Math.floor((now - new Date(now).getTimezoneOffset() * 60000) / DAY);
+function utcDay(now) {
+  return Math.floor(now / DAY);
 }
 
 export function rankListening(history, now = Date.now()) {
-  const today = localDay(now);
+  const today = utcDay(now);
   return Object.values(history).flatMap(entry => {
     if (!/^[\w-]{11}$/.test(entry?.track?.video_id || '') || typeof entry.track.title !== 'string') return [];
     const days = Object.entries(entry.days || {}).filter(([day, plays]) =>
@@ -25,7 +25,7 @@ export function rankListening(history, now = Date.now()) {
 export function recordListening(history, track, now = Date.now()) {
   const ranked = rankListening(history, now);
   const previous = ranked.find(entry => entry.track.video_id === track.video_id);
-  const day = localDay(now);
+  const day = utcDay(now);
   const days = {...previous?.days};
   days[day] = Math.min(2, (days[day] || 0) + 1);
   const entries = [{track, days, lastPlayed:now}, ...ranked.filter(entry => entry !== previous)

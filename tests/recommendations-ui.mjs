@@ -1,5 +1,6 @@
 // Run against npm start or the backend. API and media are controlled by this test.
 import assert from 'node:assert/strict';
+import { rankListening, recordListening } from '../dist/recommendations.js';
 
 const {chromium}=await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const browser=await chromium.launch({executablePath:process.env.CHROME_PATH || '/usr/bin/google-chrome',headless:true});
@@ -28,11 +29,9 @@ async function scenario(run, {recommend, user=null, likes=[]}) {
   page.setDefaultTimeout(6000);
   const calls=[],errors=[];
   const account={user,likes};
+  const listening=new Map();
   page.on('pageerror',error=>errors.push(error.message));
-  await page.addInitScript(({a,manual})=>{
-    if(!localStorage.getItem('openmusic-playlists')){
-      localStorage.setItem('openmusic-playlists',JSON.stringify([{name:'My Mix',tracks:[manual,a]}]));
-    }
+  await page.addInitScript(()=>{
     let offset=0;
     const now=performance.now.bind(performance);
     performance.now=()=>now()+offset;
@@ -46,12 +45,26 @@ async function scenario(run, {recommend, user=null, likes=[]}) {
       advance(seconds){this.currentTime+=seconds;offset+=seconds*1000;}
       finish(){this.ended=true;this.paused=true;this.dispatchEvent(new Event('ended'));}
     };
-  },{a,manual});
+  });
   await page.route('**/api/v1/**',async route=>{
     const request=route.request(), path=new URL(request.url()).pathname;
     if(path.endsWith('/auth/me'))return route.fulfill(account.user
       ? {json:{user:account.user,csrf_token:'test'}} : {status:401,json:{}});
     if(path.endsWith('/auth/logout')){account.user=null;return route.fulfill({status:204});}
+    if(path.endsWith('/playlists'))return route.fulfill({json:{items:[
+      {id:'eafc1000-403b-400a-8bae-97f38b32ac23',name:'My Mix',tracks:[manual,a]}
+    ]}});
+    if(path.endsWith('/listening')){
+      let history=listening.get(account.user.id) || {};
+      if(request.method()==='POST'){
+        assert.equal(request.headers()['x-csrf-token'],'test');
+        history=recordListening(history,request.postDataJSON().track);
+        listening.set(account.user.id,history);
+      }
+      return route.fulfill({json:{history,on_repeat:rankListening(history)
+        .filter(entry=>entry.listens>=2).map(entry=>entry.track)}});
+    }
+    if(path.endsWith('/follows'))return route.fulfill({json:{items:[],has_more:false}});
     if(path.endsWith('/likes'))return route.fulfill({json:{items:account.likes,has_more:false}});
     if(path.includes('/likes/track/youtube/')){
       const id=path.split('/').at(-1);
@@ -156,7 +169,7 @@ try {
     await media('finish');
     await stopped();
     assert.deepEqual(calls,[seed(a),seed(b),seed(r1),seed(r1,true),seed(manual)]);
-  },{recommend:async ({video_id,expanded})=>{
+  },{user:{id:1,name:'Listener'},recommend:async ({video_id,expanded})=>{
     if(video_id===a.video_id){await pendingA;return [old];}
     if(video_id===b.video_id){await pendingB;return [r1,r2,r3];}
     if(video_id===r1.video_id)return expanded ? [r1,r2,r4,last] : [r1,r2,r4];
@@ -207,11 +220,16 @@ try {
     for(let play=0;play<2;play++){
       await quickPlay(a);
       await nowPlaying(a);
+      const saved=page.waitForResponse(response=>response.url().endsWith('/listening')
+        && response.request().method()==='POST');
       await media('advance',65);
       await media('finish');
       await stopped();
+      await saved;
+      if(play===1)await page.locator('#home-repeat .track-title').waitFor();
       assert.deepEqual(await repeat(),play===0?[]:[a.title]);
     }
+    await page.evaluate(()=>localStorage.clear());
     await page.reload();
     await page.locator('#home-repeat .track-title').waitFor();
     assert.deepEqual(await repeat(),[a.title]);
@@ -246,16 +264,12 @@ try {
     await page.getByRole('button',{name:'Second listener',exact:true}).click();
     await page.getByRole('menuitem',{name:'Log Out'}).click();
     await page.getByRole('button',{name:'Guest',exact:true}).waitFor();
-    await page.locator('#home-repeat .track-title').waitFor();
-    assert.deepEqual(await repeat(),[a.title]);
+    assert.deepEqual(await repeat(),[]);
+    assert.equal(await page.locator('#custom-playlists .collection-item').count(),0);
     await quickPlay(manual);
     await nowPlaying(manual);
-    const fallback=page.waitForRequest(request=>request.url().endsWith('/recommendations')
-      && request.postDataJSON().video_id===a.video_id);
-    await next();
-    await fallback;
     assert(calls.some(call=>call.video_id===b.video_id));
-  },{recommend:({video_id})=>video_id===b.video_id ? [sameArtist,b,sameArtist,{...r2,artist:b.artist},...moreTracks] : []});
+  },{user:{id:1,name:'Listener'},recommend:({video_id})=>video_id===b.video_id ? [sameArtist,b,sameArtist,{...r2,artist:b.artist},...moreTracks] : []});
   console.log('Recommendations browser regression passed.');
 } finally {
   await browser.close();

@@ -18,6 +18,7 @@ from typing import Annotated
 import pymysql
 import settings
 from accounts import router as accounts_router
+from library import router as library_router
 from pydantic import BaseModel, ConfigDict, model_validator, Field
 from resolver import resolve, search, ResolveError
 from artists import get_artist
@@ -41,12 +42,14 @@ log = logging.getLogger('openmusic')
 app = FastAPI()
 app.add_middleware(CORSMiddleware, allow_origins=settings.ALLOWED_ORIGINS, allow_credentials=True, allow_methods=['POST', 'GET', 'PUT', 'DELETE'], allow_headers=['Content-Type', 'Range', 'X-CSRF-Token'], expose_headers=['Content-Length', 'Content-Range', 'Accept-Ranges'])
 app.include_router(accounts_router)
+app.include_router(library_router)
 
 
 @app.middleware('http')
 async def private_responses(request: Request, call_next):
     response = await call_next(request)
-    if request.url.path.startswith(('/api/v1/auth', '/api/v1/likes', '/api/v1/follows')):
+    if request.url.path.startswith(('/api/v1/auth', '/api/v1/likes', '/api/v1/follows',
+                                    '/api/v1/playlists', '/api/v1/listening')):
         response.headers['Cache-Control'] = 'no-store'
         response.headers['Referrer-Policy'] = 'no-referrer'
     return response

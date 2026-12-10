@@ -333,3 +333,54 @@ def test_real_connection_failure_returns_503(oidc, monkeypatch):
     monkeypatch.setenv('DB_PORT', '1')
     response = client.get('/api/v1/likes?type=track')
     assert response.status_code == 503 and response.json()['error']['code'] == 'DATABASE_UNAVAILABLE'
+
+
+def test_playlists_are_ordered_idempotent_and_private(oidc):
+    owner, _ = login(oidc)
+    other, _ = login(oidc, '987654321')
+    path = '/api/v1/playlists'
+    playlist_id = 'eafc1000-403b-400a-8bae-97f38b32ac23'
+    playlist = f'{path}/{playlist_id}'
+    first = {**BODY, 'video_id': 'abc12345678'}
+    second = {**BODY, 'video_id': 'Abc12345678'}
+    assert owner.put(playlist, json={'name': ' My mix ', 'tracks': [first]}).status_code == 204
+    assert owner.put(playlist + '/tracks', json=second).status_code == 204
+    assert owner.put(playlist + '/tracks', json=first).status_code == 204
+    assert owner.put(playlist, json={'name': 'Retry', 'tracks': []}).status_code == 204
+
+    response = owner.get(path)
+    assert response.headers['cache-control'] == 'no-store'
+    [item] = response.json()['items']
+    assert item['id'] == playlist_id
+    assert item['name'] == 'My mix'
+    assert [track['video_id'] for track in item['tracks']] == [first['video_id'], second['video_id']]
+    assert other.get(path).json() == {'items': []}
+    assert other.put(playlist + '/tracks', json=first).status_code == 404
+    assert owner.put(playlist + '/tracks', json=first, headers={'X-CSRF-Token': ''}).status_code == 403
+    assert TestClient(app.app).get(path).status_code == 401
+
+
+def test_on_repeat_merges_history_and_counts_distinct_listens(oidc):
+    owner, _ = login(oidc)
+    other, _ = login(oidc, '987654321')
+    path = '/api/v1/listening'
+    track = {**BODY, 'video_id': 'abc12345678'}
+    now = int(time.time() * 1000)
+    today = now // 86400000
+    event = {'id': 'eafc1000-403b-400a-8bae-97f38b32ac23', 'track': track}
+
+    assert owner.post(path, json=event).json()['on_repeat'] == []
+    assert owner.post(path, json=event).json()['on_repeat'] == []
+    event['id'] = 'eafc1000-403b-400a-8bae-97f38b32ac24'
+    assert owner.post(path, json=event).status_code == 200
+    legacy = {'items': [{'track': track, 'lastPlayed': now - 86400000,
+                         'days': {str(today): 1, str(today - 1): 1, str(today - 30): 2}}]}
+    for _ in range(2):
+        response = owner.post(path + '/import', json=legacy)
+        assert response.status_code == 200, response.text
+        assert response.json()['history'][track['video_id']]['days'] == {
+            str(today): 2, str(today - 1): 1,
+        }
+    assert [item['video_id'] for item in owner.get(path).json()['on_repeat']] == [track['video_id']]
+    assert other.get(path).json() == {'history': {}, 'on_repeat': []}
+    assert owner.post(path, json=event, headers={'X-CSRF-Token': ''}).status_code == 403
