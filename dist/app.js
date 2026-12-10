@@ -42,6 +42,8 @@ const paths = {
   music:'<path d="M9 18V5l11-2v13M9 9l11-2"/><ellipse cx="6" cy="18" rx="3" ry="2.5"/><ellipse cx="17" cy="16" rx="3" ry="2.5"/>',
   check:'<path d="m5 12 4 4L19 6"/>',
   arrowup:'<path d="M7 17 17 7M7 7h10v10"/>',
+  settings:'<circle cx="12" cy="12" r="3"/><path d="m9.5 3-.8 2.4-2.5 1.4-2.5-.5-2 3.4 1.7 1.9v2.8l-1.7 1.9 2 3.4 2.5-.5 2.5 1.4.8 2.4h4l.8-2.4 2.5-1.4 2.5.5 2-3.4-1.7-1.9v-2.8l1.7-1.9-2-3.4-2.5.5-2.5-1.4-.8-2.4z" transform="translate(1 0) scale(.92)"/>',
+  logout:'<path d="M10 4H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h5m5-12 4 4-4 4m4-4H9"/>',
   clock:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'
 };
 const icon = name => `<svg viewBox="0 0 24 24" aria-hidden="true">${paths[name] || paths.music}</svg>`;
@@ -75,6 +77,11 @@ state.playlists=Array.isArray(savedLists)?savedLists.filter(p=>typeof p?.name===
 const content=document.querySelector('#content');
 const topbar=document.querySelector('.topbar');
 const overlayRoot=document.querySelector('#overlay-root');
+const accountMenu=document.querySelector('#account-menu');
+const logoutButton=accountMenu.querySelector('[data-action="logout"]');
+const settingsPath='/settings';
+const isSettingsLocation=()=>location.pathname===settingsPath;
+let accountMenuTrigger=null;
 const formatTime = n => `${Math.floor(n/60)}:${String(Math.floor(n%60)).padStart(2,'0')}`;
 function persist() {
   const playlists=state.playlists.map(p=>({name:p.name,tracks:p.tracks.map(id=>({
@@ -324,7 +331,49 @@ function setView(view) {
   state.view=view;
   topbar.hidden=view!=='home';
 }
-function navigate(view) { setArtistLocation(null);cancelArtistLoad();artistHistory=[];closeQuickSearch();closeOverlay(false);setView(view);const templates={home:homeContent,library:libraryContent,liked:likedContent}; content.innerHTML=(templates[view]||homeContent)();document.querySelectorAll('.nav-item,.mobile-nav button').forEach(el=>el.classList.toggle('active',el.dataset.view===(view==='liked'?'library':view)));window.scrollTo({top:0,behavior:'instant'});refreshFavoriteButtons();if(view==='home')loadHomeRadio(); }
+function settingsContent() {
+  return `<section class="settings-page" aria-labelledby="settings-title">
+    <h1 id="settings-title">Settings</h1>
+    <section class="settings-account" aria-labelledby="settings-account-title">
+      <div>
+        <h2 id="settings-account-title">Account</h2>
+        <p id="settings-account-name">${esc(state.user?.name || 'Guest')}</p>
+      </div>
+      <button type="button" class="secondary-button" data-action="retry-account" ${state.user?'':'hidden'}>Refresh library</button>
+      <button type="button" class="secondary-button" data-action="sign-in" ${state.user?'hidden':''}>Sign in</button>
+    </section>
+  </section>`;
+}
+const viewTemplates={home:homeContent,library:libraryContent,liked:likedContent,settings:settingsContent};
+function navigate(view, {fromHistory=false}={}) {
+  if(!fromHistory && isSettingsLocation()!==(view==='settings')){
+    history.replaceState({...history.state,openMusicView:state.view},'');
+    history.pushState({openMusicView:view},'',(view==='settings'?settingsPath:'/')+location.search);
+  }
+  setArtistLocation(null);
+  cancelArtistLoad();
+  artistHistory=[];
+  closeAccountMenu();
+  closeQuickSearch();
+  closeOverlay(false);
+  setView(view);
+  content.innerHTML=(viewTemplates[view]||homeContent)();
+  document.querySelectorAll('.nav-item,.mobile-nav button').forEach(el=>el.classList.toggle('active',el.dataset.view===(view==='liked'?'library':view)));
+  document.title=view==='settings'?'Settings — OpenMusic':'OpenMusic — Listen your way';
+  window.scrollTo({top:0,behavior:'instant'});
+  refreshFavoriteButtons();
+  if(view==='home')loadHomeRadio();
+}
+function restoreSettingsHistory() {
+  if(isSettingsLocation()){
+    navigate('settings',{fromHistory:true});
+  }else if(state.view==='settings'){
+    const {name,browseId}=artistLinkTarget(location.hash);
+    const previous=history.state?.openMusicView;
+    navigate(Object.hasOwn(viewTemplates,previous)?previous:'home',{fromHistory:true});
+    if(name)openArtist(name,browseId);
+  }
+}
 function updateSidebar() { document.querySelector('#liked-count').textContent=`${state.likes.size} ${trackWord(state.likes.size)}`;document.querySelector('#custom-playlists').innerHTML=state.playlists.map((p,i)=>`<button class="collection-item" data-action="custom-playlist" data-id="${i}"><span class="collection-cover">${icon('music')}</span><span>${esc(p.name)}<small>${p.tracks.length} ${trackWord(p.tracks.length)}</small></span></button>`).join(''); }
 let artistHistory=[], artistController=null, artistHeaderController=null;
 const artistHeaders=new Map();
@@ -383,6 +432,8 @@ function artistContent() {
 function openArtist(name,browseId) {
   const a=artistProfile(name,tracks,[],{browseId,allowEmpty:true});if(!a)return;
   if(state.view==='artist'&&currentArtist()?.key===(a.browseId || a.key)){closeOverlay();return;}
+  if(state.view==='settings')navigate('home');
+  closeAccountMenu();
   cancelArtistLoad();closeQuickSearch();
   artistHistory.push({view:state.view,artist:state.artist,scroll:window.scrollY});
   closeOverlay(false);setView('artist');state.artist={name:a.name,browseId:a.browseId};setArtistLocation(state.artist);
@@ -884,7 +935,7 @@ function enqueue(ids, first=false) {
   state.manualQueue=new Set(first?[...additions,...manual]:[...manual,...additions]);
   state.queue=[...current,...state.manualQueue,...upcoming.filter(id=>!state.manualQueue.has(id))];
 }
-function showOverlay(html,{type,id,album}={}) {closeQuickSearch();state.overlay?.albumController?.abort();coverWave?.destroy();coverWave=null;fullscreenLayout?.destroy();fullscreenLayout=null;if(!state.overlay)state.returnFocus=document.activeElement;state.overlay={type,id,album};overlayRoot.innerHTML=html;document.body.classList.toggle('has-fullscreen',type==='fullscreen');document.body.style.overflow='hidden';hydrateIcons(overlayRoot);setTimeout(()=>overlayRoot.querySelector('input, .modal-close, button')?.focus(),50);}
+function showOverlay(html,{type,id,album}={}) {closeAccountMenu();closeQuickSearch();state.overlay?.albumController?.abort();coverWave?.destroy();coverWave=null;fullscreenLayout?.destroy();fullscreenLayout=null;if(!state.overlay)state.returnFocus=document.activeElement;state.overlay={type,id,album};overlayRoot.innerHTML=html;document.body.classList.toggle('has-fullscreen',type==='fullscreen');document.body.style.overflow='hidden';hydrateIcons(overlayRoot);setTimeout(()=>overlayRoot.querySelector('input, .modal-close, button')?.focus(),50);}
 function closeOverlay(restoreFocus=true) {coverWave?.destroy();coverWave=null;fullscreenLayout?.destroy();fullscreenLayout=null;if(!state.overlay)return;state.overlay.albumController?.abort();overlayRoot.innerHTML='';state.overlay=null;document.body.classList.remove('has-fullscreen');document.body.style.overflow='';document.querySelector('.queue-button').setAttribute('aria-expanded','false');if(restoreFocus)state.returnFocus?.focus?.();}
 const closeButton = `<button class="icon-button modal-close" data-action="close-overlay" aria-label="Close">${icon('close')}</button>`;
 function albumTracksMarkup(album) {
@@ -1025,8 +1076,59 @@ function shuffleArtist() {
   const [id]=list.splice(Math.floor(Math.random()*list.length),1);
   playWithRadio(id,[id,...list]);
 }
+function closeAccountMenu(restoreFocus=false) {
+  if(!accountMenuTrigger)return false;
+  const trigger=accountMenuTrigger;
+  accountMenuTrigger=null;
+  accountMenu.hidden=true;
+  trigger.setAttribute('aria-expanded','false');
+  if(restoreFocus)trigger.focus({preventScroll:true});
+  return true;
+}
+function toggleAccountMenu(trigger) {
+  if(accountMenuTrigger===trigger){closeAccountMenu(true);return;}
+  closeAccountMenu();
+  closeQuickSearch();
+  accountMenuTrigger=trigger;
+  trigger.setAttribute('aria-expanded','true');
+  accountMenu.hidden=false;
+  const anchor=trigger.getBoundingClientRect();
+  const menu=accountMenu.getBoundingClientRect();
+  const desktop=trigger.classList.contains('user-profile');
+  const left=desktop?anchor.left:anchor.right-menu.width;
+  const top=desktop?anchor.top-menu.height-8:anchor.bottom+8;
+  accountMenu.style.left=`${Math.max(8,Math.min(left,document.documentElement.clientWidth-menu.width-8))}px`;
+  accountMenu.style.top=`${Math.max(8,Math.min(top,window.innerHeight-menu.height-8))}px`;
+  accountMenu.querySelector('[role="menuitem"]').focus({preventScroll:true});
+}
+function handleAccountMenuKey(event) {
+  if(event.key==='Escape' && closeAccountMenu(true)){
+    event.preventDefault();
+    return true;
+  }
+  if(event.key==='Tab' && accountMenuTrigger){
+    closeAccountMenu(true);
+    return true;
+  }
+  if(accountMenu.hidden || !accountMenu.contains(event.target))return false;
+  if(event.key===' ' && event.target.tagName==='A'){
+    event.preventDefault();
+    event.target.click();
+  }else if(['ArrowDown','ArrowUp','Home','End'].includes(event.key)){
+    const items=[...accountMenu.querySelectorAll('[role="menuitem"]')];
+    const current=items.indexOf(event.target);
+    const index=event.key==='Home'?0:event.key==='End'?items.length-1:
+      (current+(event.key==='ArrowDown'?1:-1)+items.length)%items.length;
+    items[index].focus();
+    event.preventDefault();
+  }
+  return true;
+}
+window.addEventListener('resize',()=>closeAccountMenu(true));
+window.addEventListener('scroll',()=>closeAccountMenu(true),{capture:true,passive:true});
+
 const actions={
-  'library-sign-in':showProfile,
+  'library-sign-in':showSignIn,
   'open-artist':el=>{
     const {name,browseId}=el.tagName==='A' ? artistLinkTarget(el.hash) :
       {name:el.dataset.artist,browseId:artistBrowseId(el.dataset.browseId)};
@@ -1108,7 +1210,9 @@ const actions={
   'play-custom':el=>{const ids=state.playlists[Number(el.dataset.id)].tracks;playWithRadio(ids[0],ids);},
   'add-current-custom':el=>addToCustom(Number(el.dataset.id),state.current),
   'add-track-custom':el=>addToCustom(Number(el.dataset.id),Number(el.dataset.track)),
-  profile:()=>state.user?showProfile():startTelegramLogin(),
+  'account-menu':toggleAccountMenu,
+  settings:()=>{navigate('settings');content.focus({preventScroll:true});},
+  'sign-in':showSignIn,
   login:startTelegramLogin,
   logout:logoutAccount,
   'retry-account':loadAccount,
@@ -1117,6 +1221,7 @@ const actions={
 function setVolume(value) {state.volume=value;engine.setVolume(value);for(const input of document.querySelectorAll('#volume,#full-volume')){input.value=value;input.style.setProperty('--fill',`${value*100}%`);}const button=document.querySelector('.volume-button');button.innerHTML=icon(value===0?'muted':'volume');button.setAttribute('aria-label',value===0?'Unmute':'Mute');miniWave?.wake();coverWave?.wake();syncFullscreen();}
 document.addEventListener('click',event=>{
   const el=event.target.closest('[data-action]');
+  if(!event.target.closest('#account-menu,[data-action="account-menu"]'))closeAccountMenu();
   if(!event.target.closest('.fullscreen-menu-group'))closeFullscreenTrackOptions();
   else if(el?.closest('#fullscreen-track-options'))closeFullscreenTrackOptions(true);
   if(el){
@@ -1129,12 +1234,12 @@ document.addEventListener('click',event=>{
 });
 document.addEventListener('input',event=>{const el=event.target;if(el.id==='library-search'){library.query=el.value;refreshLibrary({announce:true});}if(el.id==='progress'||el.id==='full-progress')seek(Number(el.value));if(el.id==='volume'||el.id==='full-volume')setVolume(Number(el.value));});
 document.addEventListener('submit',event=>{if(event.target.id!=='playlist-form')return;event.preventDefault();const input=document.querySelector('#playlist-name');const name=input.value.trim();if(!name){input.focus();return;}state.playlists.push({name,tracks:state.current===null?[]:[state.current]});persist();confirmRadioTrack(state.current);updateSidebar();refreshLibrary();customPlaylist(state.playlists.length-1);toast(`“${name}” created`);});
-document.addEventListener('keydown',event=>{const editable=['INPUT','TEXTAREA','SELECT'].includes(event.target.tagName);if(event.key==='Escape'){if(closeFullscreenTrackOptions(true)){event.preventDefault();return;}if(!quickPanel.hidden || quickForm.contains(event.target)){event.preventDefault();closeQuickSearch(true);return;}if(state.overlay)closeOverlay();else if(state.view==='artist')backFromArtist();}if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='k'){if(!state.overlay){event.preventDefault();openQuickSearch();}return;}if(event.code==='Space'&&!editable&&!['BUTTON','A'].includes(event.target.tagName)){event.preventDefault();togglePlay();}if(event.altKey&&!editable&&event.key==='ArrowRight'){event.preventDefault();nextTrack();}if(event.altKey&&!editable&&event.key==='ArrowLeft'){event.preventDefault();nextTrack(-1);}if(event.key==='Tab'&&state.overlay){const scope=state.overlay.type==='fullscreen'?document:overlayRoot;const els=[...scope.querySelectorAll(state.overlay.type==='fullscreen'?'.listening-room button,.listening-room input,.listening-room a,.player button,.player input,.player a':'button,input,a,[tabindex="0"]')].filter(el=>!el.disabled&&el.getClientRects().length&&getComputedStyle(el).visibility!=='hidden');if(!els.length)return;const first=els[0],last=els[els.length-1];if(event.shiftKey&&document.activeElement===first){event.preventDefault();last.focus();}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first.focus();}}});
+document.addEventListener('keydown',event=>{if(handleAccountMenuKey(event))return;const editable=['INPUT','TEXTAREA','SELECT'].includes(event.target.tagName);if(event.key==='Escape'){if(closeFullscreenTrackOptions(true)){event.preventDefault();return;}if(!quickPanel.hidden || quickForm.contains(event.target)){event.preventDefault();closeQuickSearch(true);return;}if(state.overlay)closeOverlay();else if(state.view==='artist')backFromArtist();}if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='k'){if(!state.overlay){event.preventDefault();openQuickSearch();}return;}if(event.code==='Space'&&!editable&&!['BUTTON','A'].includes(event.target.tagName)){event.preventDefault();togglePlay();}if(event.altKey&&!editable&&event.key==='ArrowRight'){event.preventDefault();nextTrack();}if(event.altKey&&!editable&&event.key==='ArrowLeft'){event.preventDefault();nextTrack(-1);}if(event.key==='Tab'&&state.overlay){const scope=state.overlay.type==='fullscreen'?document:overlayRoot;const els=[...scope.querySelectorAll(state.overlay.type==='fullscreen'?'.listening-room button,.listening-room input,.listening-room a,.player button,.player input,.player a':'button,input,a,[tabindex="0"]')].filter(el=>!el.disabled&&el.getClientRects().length&&getComputedStyle(el).visibility!=='hidden');if(!els.length)return;const first=els[0],last=els[els.length-1];if(event.shiftKey&&document.activeElement===first){event.preventDefault();last.focus();}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first.focus();}}});
 setInterval(()=>{if(state.playing){sampleListening();state.position=engine.getCurrentTime();updatePosition();}},250);
 window.addEventListener('pagehide',()=>{sampleListening();++state.sessionPlay;state.loading=false;if(state.playing)state.position=engine.getCurrentTime();engine.pause();state.playing=false;updatePlayback();});
 miniWave=createArtworkWave(document.querySelector('.mini-art-wave'),()=>({playing:state.playing,analyser:engine.getAnalyser(),track:state.current,volume:state.volume}));
 const initialArtist=artistLinkTarget(location.hash);
-hydrateIcons();navigate('home');updateSidebar();updatePlayback();setVolume(.65);
+hydrateIcons();navigate(isSettingsLocation()?'settings':'home',{fromHistory:true});updateSidebar();updatePlayback();setVolume(.65);
 
 // Route headset/OS commands through the same state transitions as the visible controls.
 if ('mediaSession' in navigator) {
@@ -1201,6 +1306,7 @@ function clearAccount() {
     if(state.view==='artist')navigate('home');
   }
   favorites.csrf='';
+  if(hadAccount)closeAccountMenu(true);
   if(hadAccount||state.overlay?.type!=='sign-in')closeOverlay(false);
   renderAccount();refreshFavoritesView();
 }
@@ -1213,6 +1319,11 @@ function renderAccount() {
   document.querySelector('.user-profile .profile-avatar').textContent=initial;
   avatar.textContent=initial;
   avatar.setAttribute('aria-label',name);
+  if(state.view==='settings'){
+    content.querySelector('#settings-account-name').textContent=name;
+    content.querySelector('[data-action="retry-account"]').hidden=!state.user;
+    content.querySelector('[data-action="sign-in"]').hidden=Boolean(state.user);
+  }
   let status=document.querySelector('#account-status');
   if(!status){status=document.createElement('div');status.id='account-status';status.setAttribute('role','status');content.before(status);}
   status.textContent=state.authError;
@@ -1224,6 +1335,9 @@ function refreshFavoritesView() {
   refreshFavoriteButtons();
 }
 function refreshFavoriteButtons() {
+  logoutButton.setAttribute('aria-disabled',String(!state.user || state.favoritesBusy));
+  const refreshButton=content.querySelector('[data-action="retry-account"]');
+  if(refreshButton)refreshButton.disabled=state.favoritesBusy;
   document.querySelectorAll('[data-action="like"],[data-action="like-current"],[data-action="like-album"],[data-action="follow-artist"]').forEach(button=>{
     const action=button.dataset.action;
     const type=action==='like-album' ? 'album' : action==='follow-artist' ? 'artist' : 'track';
@@ -1271,7 +1385,7 @@ function savedCover(cover) {
   return cover?.startsWith('https://') || cover?.startsWith('./assets/') ? cover : null;
 }
 async function changeLibraryFavorite(type,id) {
-  if(!state.user){showProfile();return;}
+  if(!state.user){showSignIn();return;}
   if(state.favoritesBusy)return;
   const album=type==='album' ? radioAlbum(id) : null;
   const artist=type==='artist' ? currentArtist() : null;
@@ -1311,14 +1425,13 @@ async function loadAccount() {
     const user=await favorites.me();
     if(epoch!==state.authEpoch)return;
     state.user=user;state.authError='';selectListeningProfile(user);renderAccount();
-    if(state.overlay?.type==='sign-in')showProfile();
+    if(state.overlay?.type==='sign-in')closeOverlay();
     refreshLibrary();
     const results=await Promise.allSettled([readFavorites(epoch),readSavedAlbums(epoch),readFollowedArtists(epoch)]);
     if(epoch!==state.authEpoch)return;
     refreshFavoritesView();
-    if(state.overlay?.type==='profile')showProfile();
     if(results.some(result=>result.status==='rejected')){
-      state.authError='Some saved music could not be loaded. Open your profile to refresh your library.';
+      state.authError='Some saved music could not be loaded. Open Settings to refresh your library.';
       renderAccount();
     }
   } catch(error) {
@@ -1332,28 +1445,25 @@ async function loadAccount() {
 function startTelegramLogin() {
   window.location.href=`${API_BASE}/api/v1/auth/telegram/start`;
 }
-function showProfile() {
-  if(!state.user){
-    showOverlay(`<div class="overlay-backdrop sign-in-backdrop" data-backdrop>
-      <section class="modal sign-in-modal" role="dialog" aria-modal="true" aria-label="Sign in">
-        ${closeButton}
-        <button type="button" class="pill-button telegram-sign-in" data-action="login">${icon('telegram')}Sign in with Telegram</button>
-      </section>
-    </div>`,{type:'sign-in'});
-    return;
-  }
-  smallModal(esc(state.user.name),`<p>${state.user.username?'@'+esc(state.user.username):'Telegram'}</p><p>${state.likes.size} liked ${state.likes.size===1?'song':'songs'}</p><div class="account-actions"><button class="secondary-button" data-action="retry-account">Refresh library</button><button class="secondary-button" data-action="logout">Sign out</button></div><p id="profile-error" role="alert"></p>`,'profile');
+function showSignIn() {
+  showOverlay(`<div class="overlay-backdrop sign-in-backdrop" data-backdrop>
+    <section class="modal sign-in-modal" role="dialog" aria-modal="true" aria-label="Sign in">
+      ${closeButton}
+      <button type="button" class="pill-button telegram-sign-in" data-action="login">${icon('telegram')}Sign in with Telegram</button>
+    </section>
+  </div>`,{type:'sign-in'});
 }
 async function logoutAccount() {
-  if(state.favoritesBusy)return;
+  if(!state.user || state.favoritesBusy)return;
+  closeAccountMenu(true);
   state.favoritesBusy=true;refreshFavoriteButtons();
-  try {await favorites.logout();clearAccount();state.authError='';renderAccount();}
-  catch(error){const target=document.querySelector('#profile-error');if(target)target.textContent=error.message;}
+  try {await favorites.logout();clearAccount();}
+  catch(error){state.authError=error.message;renderAccount();}
   finally{state.favoritesBusy=false;refreshFavoriteButtons();}
 }
 async function changeFavorite(id) {
   const type='track';
-  if(!state.user){showProfile();return;}
+  if(!state.user){showSignIn();return;}
   if(state.favoritesBusy)return;
   const item=tracks[id];if(!item)return;
   const set=state.likes;
@@ -1372,10 +1482,12 @@ async function changeFavorite(id) {
 }
 
 function openArtistLocation() {
+  if(isSettingsLocation())return;
   const {name,browseId}=artistLinkTarget(location.hash);
   if(name)openArtist(name,browseId);
   else if(state.view==='artist')backFromArtist();
 }
+window.addEventListener('popstate',restoreSettingsHistory);
 window.addEventListener('hashchange',openArtistLocation);
-if(initialArtist.name)openArtist(initialArtist.name,initialArtist.browseId);
+if(!isSettingsLocation() && initialArtist.name)openArtist(initialArtist.name,initialArtist.browseId);
 loadAccount().then(()=>{listeningReady=true;refreshLibrary();renderHomeRadio();loadHomeRadio();});

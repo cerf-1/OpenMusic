@@ -20,7 +20,7 @@ uvicorn app:app --host 127.0.0.1 --port 8000
 В другом терминале из каталога `openmusic`:
 
 ```sh
-python3 -m http.server 4173 --bind 127.0.0.1 --directory dist
+npm start
 ```
 
 Откройте `http://127.0.0.1:4173`, перейдите в Search и отправьте название. Если браузер блокирует автоматический запуск, нажмите Play. Плеер использует поток YouTube.

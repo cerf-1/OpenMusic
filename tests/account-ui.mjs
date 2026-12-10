@@ -1,25 +1,32 @@
 // Optional browser regression: PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node tests/account-ui.mjs
-// Start the backend first; defaults to http://127.0.0.1:8091. API responses below are mocks.
+// Run against npm start or the backend. API responses below are mocks.
 import assert from 'node:assert/strict';
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const browser = await chromium.launch({executablePath:process.env.CHROME_PATH || '/usr/bin/google-chrome',headless:true,args:['--no-sandbox']});
-const origin=process.env.UI_TEST_ORIGIN || 'http://127.0.0.1:8091';
+const origin=process.env.UI_TEST_ORIGIN || 'http://127.0.0.1:4173';
 const errors=[];
 try {
   const context=await browser.newContext();
   const page=await context.newPage();
   page.on('pageerror', error=>errors.push(error.message));
-  let user=null,failSave=false,resolveCalls=[];
+  let user=null,failSave=false,failLogout=false,resolveCalls=[];
   const saved={track:[],album:[]};
   const json=(route,status,data)=>route.fulfill({status,contentType:'application/json',body:JSON.stringify(data)});
   await page.route('**/api/v1/**',async route=>{
     const request=route.request(),url=new URL(request.url()),path=url.pathname;
     if(path.endsWith('/auth/me'))return json(route,user?200:401,user?{user,csrf_token:'csrf'}:{error:{message:'Sign in with Telegram'}});
     if(path.endsWith('/auth/telegram/start'))return route.fulfill({status:204});
-    if(path.endsWith('/auth/logout')){user=null;return route.fulfill({status:204});}
+    if(path.endsWith('/auth/logout')){
+      assert.equal(request.method(),'POST');
+      assert.equal(request.headers()['x-csrf-token'],'csrf');
+      if(failLogout)return json(route,503,{error:{message:'Could not log out. Try again.'}});
+      user=null;
+      return route.fulfill({status:204});
+    }
     if(path.endsWith('/resolve')){resolveCalls.push(request.postDataJSON());return json(route,502,{error:{message:'Test stream unavailable'}});}
     if(path.endsWith('/search'))return json(route,200,{items:[{video_id:'Zbcdefghijk',title:'Search song',artist:'Artist',duration_seconds:125}],has_more:false,page:1});
-    if(path.endsWith('/recommendations'))return json(route,200,{items:[]});
+    if(path.endsWith('/recommendations')||path.endsWith('/follows'))return json(route,200,{items:[]});
+    if(path.endsWith('/discovery'))return json(route,200,{artists:[],albums:[]});
     if(path==='/api/v1/likes')return json(route,200,{items:saved[url.searchParams.get('type')],has_more:false});
     if(path.startsWith('/api/v1/likes/')){
       assert.equal(request.headers()['x-csrf-token'],'csrf');
@@ -41,16 +48,54 @@ try {
       button.click()
     ]);
     assert.equal(request.isNavigationRequest(),true);
-    await signIn.waitFor({state:'hidden'});
   };
-  await expectTelegramLogin(guest);
-  const heart=page.locator('.player-like');
+  const menu=page.getByRole('menu',{name:'Account'});
+  const settings=menu.getByRole('menuitem',{name:'Settings',exact:true});
+  const logout=menu.getByRole('menuitem',{name:'Log Out',exact:true});
+  const settingsHeading=page.getByRole('heading',{name:'Settings',exact:true});
+  const libraryHeading=page.getByRole('heading',{name:'Your Library',exact:true});
   const search=async()=>{
-    const input=page.locator('#quick-search-input');
+    const input=page.getByRole('searchbox',{name:'Search music',exact:true});
     await input.fill('Search song');
     await input.press('Enter');
     await page.getByRole('button',{name:'Play Search song by Artist',exact:true}).click();
+    await page.waitForFunction(()=>document.querySelector('#player-title').textContent==='Search song');
   };
+  const heart=page.locator('.player-like');
+  await page.locator('.nav-item[data-view="library"]').click();
+  await libraryHeading.waitFor();
+  await guest.click();
+  assert.deepEqual(await menu.getByRole('menuitem').allTextContents(),['Settings','Log Out']);
+  assert.equal(await logout.isDisabled(),true);
+  assert.equal(await settings.evaluate(item=>item===document.activeElement),true);
+  const [menuBox,guestBox]=await Promise.all([menu.boundingBox(),guest.boundingBox()]);
+  assert.ok(menuBox.y+menuBox.height<guestBox.y);
+  await page.keyboard.press('ArrowDown');
+  assert.equal(await logout.evaluate(item=>item===document.activeElement),true);
+  await page.keyboard.press('Escape');
+  await menu.waitFor({state:'hidden'});
+  assert.equal(await guest.evaluate(button=>button===document.activeElement),true);
+  await guest.click();
+  await libraryHeading.click();
+  await menu.waitFor({state:'hidden'});
+  await guest.press('Enter');
+  await settings.press('Enter');
+  await settingsHeading.waitFor();
+  assert.equal(new URL(page.url()).pathname,'/settings');
+  await page.goBack();
+  await libraryHeading.waitFor();
+  await page.goForward();
+  await settingsHeading.waitFor();
+  const response=await page.reload();
+  assert.equal(response.status(),200);
+  assert.equal(new URL(page.url()).pathname,'/settings');
+  await settingsHeading.waitFor();
+  await page.getByRole('button',{name:'Sign in',exact:true}).click();
+  await telegram.waitFor();
+  assert.equal(await telegram.locator('svg').count(),1);
+  await page.keyboard.press('Escape');
+  await signIn.waitFor({state:'hidden'});
+  await page.locator('.nav-item[data-view="home"]').click();
   await search();
   await heart.click();
   await telegram.waitFor();
@@ -83,22 +128,42 @@ try {
   await heart.click();
   await page.waitForFunction(()=>document.querySelector('.player-like').getAttribute('aria-pressed')==='true');
   await profile.click();
-  await page.getByRole('button',{name:'Sign out',exact:true}).click();
+  await settings.click();
+  await settingsHeading.waitFor();
+  await page.getByRole('button',{name:'Refresh library'}).waitFor();
+  failLogout=true;
+  await profile.click();
+  await logout.click();
+  await page.getByText('Could not log out. Try again.',{exact:true}).waitFor();
+  assert.equal(await profile.isVisible(),true);
+  failLogout=false;
+  await profile.click();
+  await logout.click();
+  await page.getByText('Could not log out. Try again.',{exact:true}).waitFor({state:'hidden'});
+  await settingsHeading.waitFor();
   await page.getByRole('button',{name:'Guest',exact:true}).waitFor();
   await page.locator('[data-action="navigate"][data-view="liked"]').first().click();
   assert.equal(await page.locator('.track-row').count(),0);
   assert.equal(await page.getByText('Saved YouTube',{exact:true}).count(),0);
   await page.locator('.nav-item[data-view="library"]').click();
-  await page.getByRole('heading',{name:'Your Library'}).waitFor();
+  await libraryHeading.waitFor();
   assert.equal(await page.getByRole('button',{name:'Liked Albums'}).count(),0);
-  // The mobile guest control also starts Telegram login directly.
+  // The mobile guest control opens the same menu below its trigger.
   await page.setViewportSize({width:390,height:844});
   assert.equal(await topbar.isVisible(),false);
   await page.locator('.mobile-nav [data-view="home"]').click();
   assert.equal(await topbar.isVisible(),true);
+  await guest.click();
+  const [mobileMenu,mobileGuest]=await Promise.all([menu.boundingBox(),guest.boundingBox()]);
+  assert.ok(mobileMenu.y>mobileGuest.y+mobileGuest.height);
+  assert.ok(mobileMenu.x>=0 && mobileMenu.x+mobileMenu.width<=390);
+  await settings.click();
+  await settingsHeading.waitFor();
+  await page.getByRole('button',{name:'Sign in',exact:true}).click();
+  await telegram.waitFor();
   if(process.env.UI_SCREENSHOT_DIR)await page.screenshot({animations:'disabled',path:`${process.env.UI_SCREENSHOT_DIR}/openmusic-mobile.png`});
-  await expectTelegramLogin(guest);
+  await expectTelegramLogin(telegram);
   assert.deepEqual(errors,[]);
-  console.log('Browser account regression passed: guest, restored YouTube/resolver, failed save, retry, logout, mobile.');
+  console.log('Browser account regression passed: Settings routing, profile menu, login, logout and favorite retries on desktop and mobile.');
   await context.close();
 } finally { await browser.close(); }

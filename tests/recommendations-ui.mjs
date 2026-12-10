@@ -165,9 +165,9 @@ try {
 
   await scenario(async ({page,calls,nav,quickPlay,nowPlaying,media,openQueue,close,waitQueue,next})=>{
     await page.getByRole('button',{name:'Listener',exact:true}).waitFor();
-    await nav('library');
     await quickPlay(b);
     await nowPlaying(b);
+    await nav('library');
     await openQueue();
     await waitQueue(b,found,r1,r2,r3,r4);
     await close();
@@ -244,7 +244,7 @@ try {
     await nowPlaying(r1);
     await close();
     await page.getByRole('button',{name:'Second listener',exact:true}).click();
-    await page.getByRole('button',{name:'Sign out'}).click();
+    await page.getByRole('menuitem',{name:'Log Out'}).click();
     await page.getByRole('button',{name:'Guest',exact:true}).waitFor();
     await page.locator('#home-repeat .track-title').waitFor();
     assert.deepEqual(await repeat(),[a.title]);

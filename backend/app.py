@@ -10,7 +10,7 @@ import time
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi import HTTPException
 from pathlib import Path
@@ -283,5 +283,13 @@ async def audio_endpoint(token: str, request: Request):
     return await relay_audio(token, request)
 
 
+frontend_dir = Path(__file__).resolve().parent.parent / 'dist'
+
+
+@app.api_route('/settings', methods=['GET', 'HEAD'], include_in_schema=False)
+def settings_page():
+    return FileResponse(frontend_dir / 'index.html')
+
+
 # One origin for production and the default local setup; API routes take precedence.
-app.mount('/', StaticFiles(directory=Path(__file__).resolve().parent.parent / 'dist', html=True), name='frontend')
+app.mount('/', StaticFiles(directory=frontend_dir, html=True), name='frontend')

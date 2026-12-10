@@ -140,7 +140,7 @@ try {
   await results.getByRole('button',{name:'Unlike track',exact:true}).click();
   await heading('No liked songs yet');
   await page.locator('.user-profile').click();
-  await page.getByRole('button',{name:'Sign out',exact:true}).click();
+  await page.getByRole('menuitem',{name:'Log Out',exact:true}).click();
   await filter('All');
   await results.getByRole('button',{name:/Morning mix/}).waitFor();
   assert.equal(await results.getByText(song.title,{exact:true}).count(),0);

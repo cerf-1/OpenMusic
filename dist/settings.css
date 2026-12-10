@@ -1,0 +1,58 @@
+#account-menu {
+  position: fixed;
+  z-index: 65;
+  width: min(224px, calc(100vw - 16px));
+  padding: 5px;
+  color: var(--ink);
+  background: #232323;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: 0 12px 32px #0009;
+}
+
+#account-menu [role="menuitem"] {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 40px;
+  padding: 0 10px;
+  border-radius: 7px;
+  color: inherit;
+  font-size: 13px;
+  font-weight: 650;
+  text-align: left;
+  text-decoration: none;
+}
+
+#account-menu span { display: flex; }
+#account-menu svg { width: 17px; height: 17px; }
+#account-menu [role="menuitem"]:hover { background: #ffffff10; }
+#account-menu [role="menuitem"]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+#account-menu [aria-disabled="true"] { color: var(--muted); cursor: default; }
+#account-menu [aria-disabled="true"]:hover { background: transparent; }
+
+.settings-page { max-width: 720px; margin: clamp(24px, 5vw, 52px) 0 48px; }
+.settings-page h1 {
+  margin-bottom: 24px;
+  font-size: clamp(32px, 5vw, 46px);
+  line-height: 1.15;
+  letter-spacing: -.035em;
+}
+.settings-account {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 20px;
+  padding: clamp(16px, 3vw, 24px);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--paper);
+}
+.settings-account h2 { font-size: 16px; }
+.settings-account p { margin-top: 6px; color: var(--muted); overflow-wrap: anywhere; }
+.settings-account .secondary-button[hidden] { display: none; }

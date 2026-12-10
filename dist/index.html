@@ -18,6 +18,7 @@
   <link rel="stylesheet" href="./artwork-wave.css?v=2" />
   <link rel="stylesheet" href="./quick-search.css?v=15" />
   <link rel="stylesheet" href="./artists.css?v=10" />
+  <link rel="stylesheet" href="./settings.css?v=1" />
 </head>
 <body>
   <aside class="sidebar" aria-label="Main navigation">
@@ -31,7 +32,7 @@
       <button class="collection-item" data-action="navigate" data-view="liked"><span class="collection-cover liked-cover" data-icon="heart"></span><span>Liked Songs<small id="liked-count">0 tracks</small></span></button>
       <div id="custom-playlists"></div>
     </nav>
-    <button type="button" class="user-profile" data-action="profile">
+    <button type="button" class="user-profile" data-action="account-menu" aria-haspopup="menu" aria-expanded="false" aria-controls="account-menu">
       <span class="profile-avatar" aria-hidden="true">G</span>
       <span class="profile-name">Guest</span>
       <span data-icon="chevrons" aria-hidden="true"></span>
@@ -58,7 +59,7 @@
           <button type="button" class="topbar-signup" data-action="login">Sign up</button>
           <button type="button" class="topbar-login" data-action="login">Log in</button>
         </div>
-        <button type="button" class="profile-avatar" data-action="profile" aria-label="Guest">G</button>
+        <button type="button" class="profile-avatar" data-action="account-menu" aria-label="Guest" aria-haspopup="menu" aria-expanded="false" aria-controls="account-menu">G</button>
       </div>
     </header>
     <div id="content" tabindex="-1"></div>
@@ -72,7 +73,11 @@
   </section>
 
   <nav class="mobile-nav" aria-label="Mobile navigation"><button data-action="navigate" data-view="home" class="active"><span data-icon="search"></span>Search</button><button data-action="navigate" data-view="library"><span data-icon="library"></span>Library</button></nav>
+  <div id="account-menu" role="menu" aria-label="Account" hidden>
+    <a href="/settings" role="menuitem" tabindex="-1" data-action="settings"><span data-icon="settings"></span>Settings</a>
+    <button type="button" role="menuitem" tabindex="-1" data-action="logout" aria-disabled="true"><span data-icon="logout"></span>Log Out</button>
+  </div>
   <div id="overlay-root"></div>
-  <script type="module" src="./app.js?v=62"></script>
+  <script type="module" src="./app.js?v=63"></script>
 </body>
 </html>
