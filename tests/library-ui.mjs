@@ -1,0 +1,159 @@
+// Run against npm start or the backend. API and media are controlled by this test.
+import assert from 'node:assert/strict';
+
+const {chromium}=await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
+const browser=await chromium.launch({executablePath:process.env.CHROME_PATH || '/usr/bin/google-chrome'});
+const origin=process.env.UI_TEST_ORIGIN || 'http://127.0.0.1:4173';
+const user={id:17,name:'Listener'};
+const artist={name:'Northbound',browse_id:'UC'+'a'.repeat(22),header_image:'./assets/cover-night.jpg'};
+const song={video_id:'abc12345678',title:'Night Train',artist:artist.name,
+  artist_credits:[{name:artist.name,browse_id:artist.browse_id}],
+  cover_link:'./assets/cover-night.jpg',duration_seconds:180};
+const album={id:'MPREb_library',title:'Night Lines',cover_link:'./assets/cover-night.jpg',
+  artist_credits:song.artist_credits,tracks:[song]};
+const likes={track:[],album:[]};
+let followed=[], signedIn=true, searchCalls=0, failAlbumLoad=false, failFollow=false;
+const page=await browser.newPage({viewport:{width:1440,height:900}});
+page.setDefaultTimeout(7500);
+const errors=[];
+page.on('pageerror',error=>errors.push(error.message));
+await page.addInitScript(({song,user})=>{
+  const now=Date.now();
+  const day=Math.floor((now-new Date(now).getTimezoneOffset()*60000)/86400000);
+  localStorage.setItem(`openmusic-listening-v1:account-${user.id}`,JSON.stringify({history:{
+    [song.video_id]:{track:song,lastPlayed:now,days:{[day]:1}},
+    guestSecret:{track:{...song,video_id:'00000000old',title:'Old first'},lastPlayed:now-60000,days:{[day]:1}}
+  }}));
+  localStorage.setItem('openmusic-playlists',JSON.stringify([{name:'Morning mix',tracks:[song]}]));
+  window.audioPlayCalls=0;
+  window.Audio=class extends EventTarget {
+    constructor(){super(); this.paused=true; this.currentTime=0;}
+    async play(){window.audioPlayCalls++; this.paused=false; this.dispatchEvent(new Event('playing'));}
+    pause(){this.paused=true; this.dispatchEvent(new Event('pause'));}
+    load(){}
+  };
+},{song,user});
+await page.route('**/api/v1/**',async route=>{
+  const request=route.request(), url=new URL(request.url());
+  const path=url.pathname;
+  const method=request.method();
+  const response=(json,status=200)=>route.fulfill({json,status});
+  if(path.endsWith('/auth/me')){
+    return signedIn ? response({user,csrf_token:'test'}) : response({},401);
+  }
+  if(path.endsWith('/auth/logout')){signedIn=false;return route.fulfill({status:204});}
+  if(path.endsWith('/likes'))return response({items:likes[url.searchParams.get('type')],has_more:false});
+  if(path.includes('/likes/')){
+    const [type,source,source_id]=path.split('/').slice(-3);
+    assert.equal(request.headers()['x-csrf-token'],'test');
+    likes[type]=likes[type].filter(item=>item.source_id!==source_id);
+    if(method==='DELETE')return route.fulfill({status:204});
+    likes[type].unshift({...request.postDataJSON(),source,source_id});
+    return response({saved:true});
+  }
+  if(path.endsWith('/follows'))return response({items:followed,has_more:false});
+  if(path.endsWith('/follows/'+artist.browse_id)){
+    assert.equal(request.headers()['x-csrf-token'],'test');
+    if(failFollow)return response({error:{message:'Try following again.'}},503);
+    if(method==='DELETE'){followed=[];return route.fulfill({status:204});}
+    followed=[{browse_id:artist.browse_id,...request.postDataJSON()}];
+    return response({saved:true});
+  }
+  if(path.endsWith('/recommendations'))return response({items:[{...song,album:{id:album.id,title:album.title}}]});
+  if(path.endsWith('/discovery'))return response({artists:[artist],albums:failAlbumLoad?[]:[album]});
+  if(path.endsWith('/artist'))return response(artist);
+  if(path.endsWith('/search')){searchCalls++;return response({items:[song],has_more:false});}
+  if(path.endsWith('/resolve'))return response({stream_url:origin+'/test-audio',duration_seconds:180});
+  return route.abort();
+});
+
+const library=()=>page.getByRole('button',{name:'Your Library',exact:true}).click();
+const filter=label=>page.getByRole('button',{name:label,exact:true}).click();
+const heading=title=>page.getByRole('heading',{name:title,exact:true}).waitFor();
+const albumOpen=()=>page.getByRole('button',{name:'Open '+album.title,exact:true}).click();
+const close=()=>page.getByRole('button',{name:'Close',exact:true}).click();
+
+try {
+  await page.goto(origin);
+  assert.equal(await page.locator('script[type="module"][src^="./app.js"]').count(),1);
+  await library();
+  await heading('Your Library');
+  const results=page.locator('#library-results');
+  await results.getByText(song.title,{exact:true}).waitFor();
+  assert.deepEqual(await results.locator('[data-library-tracks="recent"] .track-title').allTextContents(),['Night Train','Old first']);
+  const search=page.getByRole('searchbox',{name:'Search your library'});
+  await search.fill('  NIGHT  ');
+  assert.deepEqual(await results.locator('.track-title').allTextContents(),['Night Train']);
+  assert.equal(searchCalls,0);
+  await search.fill('absent');
+  await heading('No matches');
+  await search.fill('');
+  await results.getByRole('button',{name:'Play Night Train',exact:true}).click();
+  await page.waitForFunction(()=>document.querySelector('#player-title').textContent==='Night Train' &&
+    document.body.classList.contains('is-playing'));
+  assert.equal(await page.evaluate(()=>window.audioPlayCalls),1);
+  await results.getByRole('button',{name:'Like track',exact:true}).first().click();
+  await filter('Songs');
+  await results.getByText(song.title,{exact:true}).waitFor();
+
+  await page.locator('.nav-item[data-view="home"]').click();
+  await albumOpen();
+  await page.getByRole('button',{name:'Like album',exact:true}).click();
+  await page.getByRole('button',{name:'Unlike album',exact:true}).waitFor();
+  await close();
+
+  await library();
+  await filter('Recent');
+  await results.getByRole('link',{name:artist.name}).first().click();
+  failFollow=true;
+  await page.getByRole('button',{name:'Follow',exact:true}).click();
+  await page.getByText('Try following again.').waitFor();
+  failFollow=false;
+  await page.getByRole('button',{name:'Follow',exact:true}).click();
+  await page.getByRole('button',{name:'Following',exact:true}).waitFor();
+  await page.getByRole('button',{name:'Back',exact:true}).click();
+  await filter('Artists');
+  await results.getByRole('button',{name:/Northbound/}).waitFor();
+
+  failAlbumLoad=true;
+  await page.reload();
+  await library();
+  await filter('Albums');
+  await albumOpen();
+  await page.getByText('Could not load album tracks.').waitFor();
+  failAlbumLoad=false;
+  await page.getByRole('button',{name:'Retry',exact:true}).click();
+  await page.getByRole('dialog').getByText(song.title,{exact:true}).waitFor();
+  await page.getByRole('button',{name:'Unlike album',exact:true}).click();
+  await page.getByRole('button',{name:'Like album',exact:true}).waitFor();
+  await close();
+  await heading('No liked albums yet');
+
+  await filter('Artists');
+  await results.getByRole('button',{name:/Northbound/}).click();
+  await page.getByRole('button',{name:'Following',exact:true}).click();
+  await page.getByRole('button',{name:'Follow',exact:true}).waitFor();
+  await page.getByRole('button',{name:'Back',exact:true}).click();
+  await heading('No followed artists yet');
+
+  await filter('Songs');
+  await results.getByRole('button',{name:'Unlike track',exact:true}).click();
+  await heading('No liked songs yet');
+  await page.locator('.user-profile').click();
+  await page.getByRole('button',{name:'Sign out',exact:true}).click();
+  await filter('All');
+  await results.getByRole('button',{name:/Morning mix/}).waitFor();
+  assert.equal(await results.getByText(song.title,{exact:true}).count(),0);
+  await results.getByRole('button',{name:'Sign in',exact:true}).click();
+  await page.getByRole('button',{name:'Sign in with Telegram',exact:true}).waitFor();
+  await close();
+
+  for(const width of [320,390,768,1440]){
+    await page.setViewportSize({width,height:844});
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth <= window.innerWidth),
+      `Library overflows at ${width}px`);
+  }
+  assert.deepEqual(errors,[]);
+} finally {
+  await browser.close();
+}

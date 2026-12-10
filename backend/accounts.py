@@ -13,7 +13,9 @@ import jwt
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import RedirectResponse, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+from artists import BROWSE_ID
 from database import database
+from recommendations import ALBUM_ID
 import settings
 
 router = APIRouter(prefix='/api/v1')
@@ -200,7 +202,8 @@ class Metadata(BaseModel):
 
 
 def identity(kind, source, source_id):
-    valid = (kind == 'track' and source == 'youtube' and re.fullmatch(r'[A-Za-z0-9_-]{11}', source_id)
+    youtube_id = r'[A-Za-z0-9_-]{11}' if kind == 'track' else ALBUM_ID
+    valid = (source == 'youtube' and re.fullmatch(youtube_id, source_id)
              or source == 'demo' and source_id in (DEMO_TRACKS if kind == 'track' else DEMO_ALBUMS))
     if not valid:
         raise HTTPException(422, 'Unknown type, source, or ID.')
@@ -243,3 +246,44 @@ def delete_like(type: Literal['track', 'album'], source: str, source_id: str, us
     with database() as cursor:
         cursor.execute('DELETE FROM likes WHERE user_id=%s AND type=%s AND source=%s AND source_id=%s',
                        (user['id'], type, source, source_id))
+
+
+class FollowMetadata(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True, str_strip_whitespace=True)
+    name: str = Field(min_length=1, max_length=300)
+    cover: str | None = Field(default=None, max_length=2048)
+
+    _safe_cover = field_validator('cover')(Metadata.safe_cover)
+
+
+def follow_id(browse_id):
+    if not BROWSE_ID.fullmatch(browse_id):
+        raise HTTPException(422, 'Invalid artist ID.')
+
+
+@router.get('/follows')
+def artist_follows(limit: int = Query(default=50, ge=1, le=100),
+                   offset: int = Query(default=0, ge=0, le=2147483647), user=Depends(session)):
+    with database() as cursor:
+        cursor.execute('SELECT browse_id,name,cover FROM artist_follows WHERE user_id=%s '
+                       'ORDER BY created_at DESC,browse_id DESC LIMIT %s OFFSET %s',
+                       (user['id'], limit + 1, offset))
+        rows = cursor.fetchall()
+    return {'items': rows[:limit], 'has_more': len(rows) > limit}
+
+
+@router.put('/follows/{browse_id}')
+def put_follow(browse_id: str, body: FollowMetadata, user=Depends(mutation)):
+    follow_id(browse_id)
+    with database() as cursor:
+        cursor.execute('INSERT INTO artist_follows (user_id,browse_id,name,cover) VALUES (%s,%s,%s,%s) '
+                       'ON DUPLICATE KEY UPDATE name=VALUES(name),cover=COALESCE(VALUES(cover),cover)',
+                       (user['id'], browse_id, body.name, body.cover))
+    return {'saved': True}
+
+
+@router.delete('/follows/{browse_id}', status_code=204)
+def delete_follow(browse_id: str, user=Depends(mutation)):
+    follow_id(browse_id)
+    with database() as cursor:
+        cursor.execute('DELETE FROM artist_follows WHERE user_id=%s AND browse_id=%s', (user['id'], browse_id))
