@@ -25,9 +25,10 @@ await page.addInitScript(({song,user})=>{
     guestSecret:{track:{...song,video_id:'00000000old',title:'Old first'},lastPlayed:now-60000,days:{[day]:1}}
   }}));
   localStorage.setItem('openmusic-playlists',JSON.stringify([{name:'Morning mix',tracks:[song]}]));
+  window.audioPlayCalls=0;
   window.Audio=class extends EventTarget {
     constructor(){super(); this.paused=true; this.currentTime=0;}
-    async play(){this.paused=false; this.dispatchEvent(new Event('playing'));}
+    async play(){window.audioPlayCalls++; this.paused=false; this.dispatchEvent(new Event('playing'));}
     pause(){this.paused=true; this.dispatchEvent(new Event('pause'));}
     load(){}
   };
@@ -74,6 +75,7 @@ const close=()=>page.getByRole('button',{name:'Close',exact:true}).click();
 
 try {
   await page.goto(origin);
+  assert.equal(await page.locator('script[type="module"][src^="./app.js"]').count(),1);
   await library();
   await heading('Your Library');
   const results=page.locator('#library-results');
@@ -89,6 +91,7 @@ try {
   await results.getByRole('button',{name:'Play Night Train',exact:true}).click();
   await page.waitForFunction(()=>document.querySelector('#player-title').textContent==='Night Train' &&
     document.body.classList.contains('is-playing'));
+  assert.equal(await page.evaluate(()=>window.audioPlayCalls),1);
   await results.getByRole('button',{name:'Like track',exact:true}).first().click();
   await filter('Songs');
   await results.getByText(song.title,{exact:true}).waitFor();

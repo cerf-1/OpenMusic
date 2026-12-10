@@ -261,7 +261,7 @@ function libraryResults() {
     ? '<div class="library-sign-in" role="status"><p>Loading saved music…</p></div>' : '';
   const signIn=showAccount && !state.user && !library.loadingAccount && !query
     ? `<div class="library-sign-in"><p>Sign in to save songs, albums, and artists to your account.</p>
-        <button class="secondary-button" data-action="profile">Sign in</button></div>` : '';
+        <button class="secondary-button" data-action="library-sign-in">Sign in</button></div>` : '';
   if(!sections.length){
     if(accountStatus)return accountStatus;
     const [symbol,title,message]=query ? ['search','No matches','Try a different title, artist, or playlist name.'] : empty[library.filter];
@@ -1021,6 +1021,7 @@ function shuffleArtist() {
   playWithRadio(id,[id,...list]);
 }
 const actions={
+  'library-sign-in':showProfile,
   'open-artist':el=>{
     const {name,browseId}=el.tagName==='A' ? artistLinkTarget(el.hash) :
       {name:el.dataset.artist,browseId:artistBrowseId(el.dataset.browseId)};
