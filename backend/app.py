@@ -25,6 +25,7 @@ from artists import get_artist
 from lyrics import get_timed_lyrics
 from recommendations import ALBUM_ID, LIMIT, get_discovery, get_recommendations
 from audio_relay import register_audio, relay_audio
+from downloads import router as downloads_router
 
 class RedactOAuthQuery(logging.Filter):
     def filter(self, record):
@@ -40,9 +41,10 @@ class RedactOAuthQuery(logging.Filter):
 logging.getLogger('uvicorn.access').addFilter(RedactOAuthQuery())
 log = logging.getLogger('openmusic')
 app = FastAPI()
-app.add_middleware(CORSMiddleware, allow_origins=settings.ALLOWED_ORIGINS, allow_credentials=True, allow_methods=['POST', 'GET', 'PUT', 'DELETE'], allow_headers=['Content-Type', 'Range', 'X-CSRF-Token'], expose_headers=['Content-Length', 'Content-Range', 'Accept-Ranges'])
+app.add_middleware(CORSMiddleware, allow_origins=settings.ALLOWED_ORIGINS, allow_credentials=True, allow_methods=['POST', 'GET', 'PUT', 'DELETE'], allow_headers=['Content-Type', 'Range', 'X-CSRF-Token'], expose_headers=['Content-Length', 'Content-Range', 'Accept-Ranges', 'Content-Disposition'])
 app.include_router(accounts_router)
 app.include_router(library_router)
+app.include_router(downloads_router)
 
 
 @app.middleware('http')

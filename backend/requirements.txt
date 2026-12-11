@@ -8,3 +8,4 @@ python-dotenv==1.2.1
 cryptography==50.0.2
 requests==2.34.2
 ytmusicapi==1.12.4
+imageio-ffmpeg==0.6.0
