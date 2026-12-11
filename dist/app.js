@@ -136,7 +136,7 @@ function homeTracksContent() {
   if(!homeRadio.trackIds)return `${heading}<p class="search-meta" role="status">Finding tracks…</p>`;
   const repeated=new Set(rankListening(listeningProfile.history || {})
     .filter(entry=>entry.listens>=2).map(entry=>entry.track.video_id));
-  const ids=homeRadio.trackIds.filter(id=>!repeated.has(tracks[id].video_id)).slice(0,8);
+  const ids=homeRadio.trackIds.filter(id=>!repeated.has(tracks[id].video_id)).slice(0,16);
   return `${heading}${ids.length ? `<div class="recent-tracks">${ids.map((id,i)=>trackRow(id,i)).join('')}</div>` :
     '<p class="search-meta">No track recommendations available yet.</p>'}`;
 }
@@ -716,7 +716,7 @@ async function loadHomeRadio() {
   renderHomeRadio();
   const signal=radio.controller.signal, batches=[];
   for(const seed of seeds){
-    batches.push(await recommendTracks(seed.video_id,signal));
+    batches.push(await recommendTracks(seed.video_id,signal,{expanded:true}));
     if(signal.aborted)return;
   }
   const items=[...new Map(interleave(batches).map(item=>[item.video_id,item])).values()];

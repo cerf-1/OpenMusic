@@ -209,7 +209,7 @@ try {
     return video_id===found.video_id ? [x1,last] : [];
   }});
 
-  const moreTracks=Array.from({length:8},(_,i)=>track(`Extra${i}`,`Extra Song ${i}`,b.artist));
+  const moreTracks=Array.from({length:18},(_,i)=>track(`Extra${String(i).padStart(2,'0')}`,`Extra Song ${i}`,b.artist));
   await scenario(async ({page,account,calls,quickPlay,nowPlaying,stopped,media,repeat,openQueue,close,queue,next})=>{
     assert.deepEqual(await repeat(),[]);
     await quickPlay(a);
@@ -246,7 +246,7 @@ try {
     ]);
     const recommended=page.locator('#home-tracks');
     assert.deepEqual(await recommended.locator('.track-title').allTextContents(),
-      [r1,r2,...moreTracks.slice(0,6)].map(song=>song.title));
+      [r1,r2,...moreTracks.slice(0,14)].map(song=>song.title));
     assert.deepEqual(await page.locator('.artist-card strong').allTextContents(),[r1.artist]);
     await openQueue();
     assert.deepEqual(await queue(),[]);
@@ -268,8 +268,9 @@ try {
     assert.equal(await page.locator('#custom-playlists .collection-item').count(),0);
     await quickPlay(manual);
     await nowPlaying(manual);
-    assert(calls.some(call=>call.video_id===b.video_id));
-  },{user:{id:1,name:'Listener'},recommend:({video_id})=>video_id===b.video_id ? [sameArtist,b,sameArtist,{...r2,artist:b.artist},...moreTracks] : []});
+    assert(calls.some(call=>call.video_id===b.video_id && call.expanded===true));
+  },{user:{id:1,name:'Listener'},recommend:({video_id,expanded})=>video_id===b.video_id
+    ? [sameArtist,b,sameArtist,{...r2,artist:b.artist},...moreTracks].slice(0,expanded?36:12) : []});
   console.log('Recommendations browser regression passed.');
 } finally {
   await browser.close();
