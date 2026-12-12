@@ -44,14 +44,15 @@ for(const [width,height] of [[390,844],[320,568],[430,932],[720,540]]){
  assert.deepEqual(await metrics(),desktop);
  const geometry=await page.evaluate(()=>{
  const rect=s=>{const r=document.querySelector(s).getBoundingClientRect();return {x:r.x,y:r.y,right:r.right,bottom:r.bottom,width:r.width}};
- return {details:rect('.listening-details'),like:rect('.listening-details .player-like'),timeline:rect('.listening-controls .timeline'),transport:rect('.listening-controls .transport'),actions:rect('.listening-actions'),wave:rect('.cover-wave'),art:rect('.listening-art'),overflow:document.querySelector('.listening-room').scrollWidth>innerWidth};
+ return {details:rect('.listening-details'),like:rect('.listening-details .player-like'),timeline:rect('.listening-controls .timeline'),transport:rect('.listening-controls .transport'),wave:rect('.cover-wave'),art:rect('.listening-art'),overflow:document.querySelector('.listening-room').scrollWidth>innerWidth};
  });
  assert(!geometry.overflow);
  assert(geometry.like.x>geometry.details.x);
  assert(geometry.wave.bottom<=geometry.details.y+1,JSON.stringify(geometry));
  assert(geometry.details.bottom<=geometry.timeline.y);
  assert(geometry.timeline.bottom<=geometry.transport.y);
- assert(geometry.actions.bottom<=height,JSON.stringify(geometry));
+ assert(geometry.transport.bottom<=height,JSON.stringify(geometry));
+ assert.equal(await page.locator('#volume, .volume-button, .queue-button').filter({visible:true}).count(),0);
  if(process.env.UI_SCREENSHOT_DIR)await page.screenshot({path:`${process.env.UI_SCREENSHOT_DIR}/fullscreen-${width}x${height}.png`});
  console.log(`Layout ${width}×${height}: passed`);
 }
@@ -84,7 +85,6 @@ await page.locator('.listening-controls [data-action=next]').click();
 await page.waitForFunction(title=>document.querySelector('#full-title').textContent!==title,previousTitle);
 assert.equal(await page.locator('#full-title').textContent(),await page.locator('#player-title').textContent());
 assert.notEqual(await page.locator('.fullscreen-menu').getAttribute('data-id'),'0');
-await page.locator('#volume').fill('0.3');
 await page.locator('#progress').fill('30');
 await page.locator('.fullscreen-back').click();
 assert.equal(await particles.count(),0);
@@ -96,6 +96,9 @@ await particles.waitFor();
 await page.setViewportSize({width:1440,height:1000});
 await page.locator('.player .playback').waitFor();
 assert.equal(await page.locator('.player .playback').count(),1);
+assert.equal(await page.locator('.player .queue-button').isVisible(),true);
+assert.equal(await page.locator('#volume').isVisible(),true);
+await page.locator('#volume').fill('0.3');
 await page.setViewportSize({width:320,height:568});
 const menuButton=page.locator('.fullscreen-menu');
 const dropdown=page.locator('#fullscreen-track-options');
@@ -127,7 +130,8 @@ await dropdown.getByRole('button',{name:'Play next'}).click();
 assert.equal(await dropdown.isVisible(),false);
 assert.equal(await page.locator('.listening-room').isVisible(),true);
 await page.setViewportSize({width:390,height:844});
-await page.locator('.listening-actions .queue-button').click();
+await menuButton.click();
+await dropdown.getByRole('button',{name:'Queue',exact:true}).click();
 await page.locator('.queue-panel').waitFor();
 await page.keyboard.press('Escape');
 for(const width of [390,1440]){

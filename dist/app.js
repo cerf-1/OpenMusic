@@ -5,7 +5,7 @@ import { FavoritesClient, favoriteIdentity, favoriteMetadata } from './favorites
 import { createArtworkWave } from './artwork-wave.js?v=9';
 import { AudioEngine, searchTracks, recommendTracks, discoverMusic } from './stream.js?v=13';
 import { discoverySeeds, diversifyByArtist, heardArtists, interleave, rankListening, recordListening } from './recommendations.js';
-import { createFullscreenLayout } from './fullscreen.js?v=12';
+import { createFullscreenLayout } from './fullscreen.js?v=13';
 import { createPlayerMaterial } from './liquid-glass.js?v=3';
 
 let coverWave = null;
@@ -1080,7 +1080,7 @@ function renderFullscreen() {
         </section>
       </div>
       <div class="listening-details"><div class="listening-track-copy"><h2 id="full-title"></h2><p id="full-artist" class="artist-byline"></p></div></div>
-      <div class="listening-controls"></div><div class="listening-actions"></div>
+      <div class="listening-controls"></div>
     </div>
   </section>`,{type:'fullscreen'});
   fullscreenLayout = createFullscreenLayout(
@@ -1152,7 +1152,8 @@ function closeFullscreenTrackOptions(restoreFocus=false) {
 function toggleFullscreenTrackOptions(button) {
   if(closeFullscreenTrackOptions())return;
   const dropdown=document.getElementById(button.getAttribute('aria-controls'));
-  dropdown.innerHTML=trackMenuButtons(Number(button.dataset.id));
+  dropdown.innerHTML=`<button type="button" class="secondary-button" data-action="queue" aria-haspopup="dialog">${icon('queue')}Queue</button>
+    ${trackMenuButtons(Number(button.dataset.id))}`;
   refreshFavoriteButtons();
   dropdown.hidden=false;
   dropdown.scrollTop=0;

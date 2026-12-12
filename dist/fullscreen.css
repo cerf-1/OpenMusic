@@ -174,7 +174,7 @@ html:has(> body.has-fullscreen){scrollbar-gutter:stable}
 @keyframes room-enter{from{opacity:0}to{opacity:1}}
 /* Desktop uses the persistent player; mobile rearranges the same live controls. */
 .fullscreen-context,.fullscreen-menu-group{display:none}
-.listening-controls:empty,.listening-actions:empty{display:none}
+.listening-controls:empty{display:none}
 @media(max-width:720px){
  html:has(> body.has-fullscreen){scrollbar-gutter:auto}
  .now-playing-info{margin-left:5px}
@@ -219,7 +219,19 @@ html:has(> body.has-fullscreen){scrollbar-gutter:stable}
  .fullscreen-track-options .secondary-button:hover { background: #ffffff12; }
  .fullscreen-track-options .secondary-button:focus-visible { outline-offset: -2px; }
  .fullscreen-track-options .secondary-button svg { flex-shrink: 0; }
- .listening-layout{--cover-size:min(300px,calc((100vw - 56px)/1.36),max(100px,calc((100svh - 390px)/1.36)));height:calc(100% - 64px - env(safe-area-inset-top));min-height:470px;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(calc(var(--cover-size)*1.36),1fr) auto auto auto;justify-items:center;padding:12px 28px calc(28px + env(safe-area-inset-bottom));gap:20px;overflow:hidden}
+ .listening-layout {
+   --cover-size: min(300px, calc((100vw - 56px) / 1.36), max(100px, calc((100svh - 390px) / 1.36)));
+   height: calc(100% - 64px - env(safe-area-inset-top));
+   min-height: 470px;
+   display: grid;
+   grid-template-columns: minmax(0, 1fr);
+   /* Keep the space below the transport where the volume and queue controls sat. */
+   grid-template-rows: minmax(calc(var(--cover-size) * 1.36), 1fr) auto auto 44px;
+   justify-items: center;
+   padding: 12px 28px calc(28px + env(safe-area-inset-bottom));
+   gap: 20px;
+   overflow: hidden;
+ }
  .listening-stage { align-self: stretch; height: auto; }
  .listening-art-stage { left: 0; width: var(--cover-size); transition: none; }
  .karaoke-enabled .listening-art-stage { display: none; }
@@ -232,7 +244,7 @@ html:has(> body.has-fullscreen){scrollbar-gutter:stable}
  .karaoke-line { font-size: clamp(26px, 7.25vw, 40px); }
  .karaoke-feedback { place-content: center; justify-items: center; text-align: center; }
  .karaoke-source { font-size: 10px; }
- .listening-details,.listening-controls,.listening-actions{width:100%;max-width:440px}
+ .listening-details,.listening-controls{width:100%;max-width:440px}
  .listening-details{display:flex;align-items:center;gap:16px;text-align:left}
  .listening-track-copy{flex:1;min-width:0}
  .listening-details h2{font-size:clamp(22px,6vw,28px);letter-spacing:-.6px}
@@ -255,11 +267,6 @@ html:has(> body.has-fullscreen){scrollbar-gutter:stable}
  .listening-controls .transport .icon-button{color:#cdcdcd}
  .listening-controls .transport .secondary{color:#979797}
  .listening-controls .transport .icon-button.active{color:#c8c8c8}
- .listening-actions .player-tools{display:flex;align-items:center;justify-content:space-between;width:100%;gap:16px}
- .listening-actions .volume-control{display:flex;align-items:center;gap:2px}
- .listening-actions .player-tools .volume-button{display:inline-flex;width:40px;height:44px}
- .listening-actions .player-tools input{display:block;width:96px}
- .listening-actions .fullscreen-button{display:none}
  .listening-room button:focus-visible{outline:2px solid #cecece;outline-offset:4px}
 }
 @media(max-width:360px){

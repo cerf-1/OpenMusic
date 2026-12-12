@@ -140,7 +140,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); ou
 .card-play svg { width: 23px; height: 23px; }
 .recent-tracks { gap: 4px 28px; }
 .track-row { min-height: 76px; padding: 10px 12px; border-radius: 12px; gap: 14px; cursor: pointer; }
-.track-row.current { background: #292929; }
+.track-row.current { background: #303030; border-color: transparent; }
 .track-row.current .track-title { color: #fff; }
 .track-thumb, .track-thumb img { width: 52px; height: 52px; border-radius: 8px; }
 .track-title { font-size: 15px; }
@@ -569,7 +569,6 @@ a:focus-visible { outline-color: var(--accent); }
 }
 
 .wordmark, .text-button:hover { color: var(--accent); }
-.track-row.current { border-color: var(--accent); }
 .nav-active-dot, .notifications i { background: var(--accent); }
 .album-play { display: grid; place-items: center; width: 56px; height: 56px; border: 0; border-radius: 12px; background: transparent; color: #f1f1f1; box-shadow: none; }
 .album-play:hover { background: transparent; color: #fff; }

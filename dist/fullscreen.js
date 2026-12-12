@@ -8,20 +8,22 @@ export function createFullscreenLayout(room, player, getPosition) {
   background.forEach(element => { element.inert = true; });
   const mobile = window.matchMedia('(max-width: 720px)');
   const controls = room.querySelector('.listening-controls');
-  const actions = room.querySelector('.listening-actions');
   const details = room.querySelector('.listening-details');
-  const moved = ['.playback', '.player-like', '.player-tools'].map(selector => {
+  const moved = [
+    ['.playback', controls],
+    ['.player-like', details],
+  ].map(([selector, destination]) => {
     const element = player.querySelector(selector);
     const marker = document.createComment('fullscreen control position');
     element.before(marker);
-    return { element, marker };
+    return { element, marker, destination };
   });
   function restore() {
     moved.forEach(({ element, marker }) => marker.after(element));
   }
   function adapt() {
     if (mobile.matches) {
-      moved.forEach(({ element }, index) => [controls, details, actions][index].append(element));
+      moved.forEach(({ element, destination }) => destination.append(element));
     } else restore();
     resize();
   }
