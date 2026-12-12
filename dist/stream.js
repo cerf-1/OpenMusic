@@ -46,6 +46,11 @@ export async function discoverMusic(artists, album_ids, signal) {
   return {artists:[],albums:[]};
 }
 
+function audioSource(audio) {
+  // The src property expands relative URLs, while the attribute retains the assigned URL.
+  return audio.getAttribute?.('src') ?? audio.src;
+}
+
 export class AudioEngine {
   constructor(onEnded, onError, onPlaying = () => {}, onPaused = () => {}) {
     this.audio = new Audio();
@@ -63,19 +68,19 @@ export class AudioEngine {
     this.onError = onError;
     this._bindAudio = audio => {
     audio.addEventListener('playing', () => {
-      if (audio === this.audio && this.track?.video_id && this.audio.src === this.track.stream_url && !this.audio.paused) {
+      if (audio === this.audio && this.track?.video_id && audioSource(audio) === this.track.stream_url && !audio.paused) {
         this.desiredPlaying = true;
         onPlaying();
       }
     });
     audio.addEventListener('pause', () => {
       // Ignore queued events from a previous source or an intentional engine pause.
-      if (audio === this.audio && this.track?.video_id && this.audio.src === this.track.stream_url && this.audio.paused && this.desiredPlaying && !this.audio.ended) {
+      if (audio === this.audio && this.track?.video_id && audioSource(audio) === this.track.stream_url && audio.paused && this.desiredPlaying && !audio.ended) {
         this.desiredPlaying = false;
         onPaused();
       }
     });
-    audio.addEventListener('ended', () => { if (audio === this.audio && this.desiredPlaying && audio.ended && audio.src === this.track?.stream_url) onEnded(); });
+    audio.addEventListener('ended', () => { if (audio === this.audio && this.desiredPlaying && audio.ended && audioSource(audio) === this.track?.stream_url) onEnded(); });
     audio.addEventListener('error', () => {if(audio === this.audio)this.refresh();});
     };
     this._bindAudio(this.audio);
@@ -119,7 +124,7 @@ export class AudioEngine {
     if(generation!==this.generation || this.track!==track)return;
     if(!this.desiredPlaying)return;
     this._initializeStreamAnalysis(track);
-    if(this.audio.src!==track.stream_url)this.audio.src=track.stream_url;
+    if(audioSource(this.audio)!==track.stream_url)this.audio.src=track.stream_url;
     if (Number.isFinite(position) && (this.audio.ended || Math.abs(this.audio.currentTime-position) > 1)) {
       try { this.audio.currentTime = position; } catch {}
     }

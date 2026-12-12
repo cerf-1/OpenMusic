@@ -3,9 +3,9 @@ import { artistBrowseId, artistCredits, artistKey, artistLabel, artistProfile } 
 import { API_BASE } from './config.js';
 import { FavoritesClient, favoriteIdentity, favoriteMetadata } from './favorites.js?v=3';
 import { createArtworkWave } from './artwork-wave.js?v=9';
-import { AudioEngine, searchTracks, recommendTracks, discoverMusic } from './stream.js?v=13';
+import { AudioEngine, searchTracks, recommendTracks, discoverMusic } from './stream.js?v=14';
 import { discoverySeeds, diversifyByArtist, heardArtists, interleave, rankListening, recordListening } from './recommendations.js';
-import { createFullscreenLayout } from './fullscreen.js?v=13';
+import { createFullscreenLayout } from './fullscreen.js?v=14';
 import { createPlayerMaterial } from './liquid-glass.js?v=3';
 
 let coverWave = null;
@@ -71,7 +71,21 @@ const engine = new AudioEngine(trackEnded, message => {
   ++state.sessionPlay;state.position=engine.getCurrentTime();state.loading=false;state.playing=false;updatePlayback();
 });
 function readSaved(key, fallback) { try { const result=JSON.parse(localStorage.getItem(key)); return result ?? fallback; } catch { return fallback; } }
-const state = {view:'home',current:null,loading:false,playing:false,position:0,volume:.65,previousVolume:.65,shuffle:false,repeat:false,queue:[],queuePosition:-1,manualQueue:new Set(),radioQueue:new Set(),playbackAlbum:null,likes:new Set(),likedAlbums:new Map(),followedArtists:new Map(),user:null,authError:'',favoriteErrors:new Map(),favoritesBusy:false,authEpoch:0,playlists:[],overlay:null,returnFocus:null,sessionPlay:0};
+const preferencesKey='openmusic:preferences';
+const defaultVolume=.65;
+const savedPreferences=readSaved(preferencesKey,{});
+const preferences={
+  autoplay:savedPreferences.autoplay!==false,
+  visualEffects:savedPreferences.visualEffects!==false,
+  volume:Number.isFinite(savedPreferences.volume) && savedPreferences.volume>=0 && savedPreferences.volume<=1
+    ? savedPreferences.volume : defaultVolume,
+  previousVolume:Number.isFinite(savedPreferences.previousVolume) && savedPreferences.previousVolume>0 && savedPreferences.previousVolume<=1
+    ? savedPreferences.previousVolume : defaultVolume,
+};
+function savePreferences() {
+  try { localStorage.setItem(preferencesKey,JSON.stringify(preferences)); } catch {}
+}
+const state = {view:'home',current:null,loading:false,playing:false,position:0,volume:preferences.volume,shuffle:false,repeat:false,queue:[],queuePosition:-1,manualQueue:new Set(),radioQueue:new Set(),playbackAlbum:null,likes:new Set(),likedAlbums:new Map(),followedArtists:new Map(),user:null,authError:'',favoriteErrors:new Map(),favoritesBusy:false,authEpoch:0,playlists:[],overlay:null,returnFocus:null,sessionPlay:0};
 const content=document.querySelector('#content');
 const topbar=document.querySelector('.topbar');
 const overlayRoot=document.querySelector('#overlay-root');
@@ -83,6 +97,7 @@ rowTrackOptions.id='row-track-options';
 rowTrackOptions.className='track-options-panel row-track-options';
 rowTrackOptions.setAttribute('popover','manual');
 const logoutButton=accountMenu.querySelector('[data-action="logout"]');
+const mobileAccountLogin=accountMenu.querySelector('.mobile-account-login');
 const settingsPath='/settings';
 const isSettingsLocation=()=>location.pathname===settingsPath;
 let accountMenuTrigger=null;
@@ -349,6 +364,21 @@ function settingsContent() {
       <button type="button" class="secondary-button" data-action="import-playlists" ${canImportPlaylists()?'':'hidden'}>Import playlists from this device</button>
       <button type="button" class="secondary-button" data-action="sign-in" ${state.user?'hidden':''}>Sign in</button>
     </section>
+    <p class="settings-device-note">Preferences are saved in this browser.</p>
+    <section class="settings-group" aria-labelledby="settings-playback-title">
+      <h2 id="settings-playback-title">Playback</h2>
+      <label class="settings-row" for="settings-autoplay">
+        <span><span id="settings-autoplay-label">Autoplay</span><small id="settings-autoplay-description">Keep playing similar tracks when your queue ends.</small></span>
+        <input id="settings-autoplay" class="settings-switch" type="checkbox" role="switch" aria-labelledby="settings-autoplay-label" aria-describedby="settings-autoplay-description" ${preferences.autoplay?'checked':''} />
+      </label>
+    </section>
+    <section class="settings-group" aria-labelledby="settings-appearance-title">
+      <h2 id="settings-appearance-title">Appearance</h2>
+      <label class="settings-row" for="settings-visual-effects">
+        <span><span id="settings-visual-effects-label">Player visual effects</span><small id="settings-visual-effects-description">Show the artwork waveform and full-screen particles.</small></span>
+        <input id="settings-visual-effects" class="settings-switch" type="checkbox" role="switch" aria-labelledby="settings-visual-effects-label" aria-describedby="settings-visual-effects-description" ${preferences.visualEffects?'checked':''} />
+      </label>
+    </section>
   </section>`;
 }
 const viewTemplates={home:homeContent,library:libraryContent,liked:likedContent,settings:settingsContent};
@@ -611,7 +641,7 @@ function outsideQuickSearch(target) {return !quickPanel.contains(target) && !qui
 document.addEventListener('pointerdown',event=>{if(outsideQuickSearch(event.target))closeQuickSearch();});
 document.addEventListener('focusin',event=>{if(outsideQuickSearch(event.target))closeQuickSearch();});
 function updatePlayback() { miniWave?.wake();coverWave?.wake();syncFullscreen(); syncAlbumPlayback(); if('mediaSession' in navigator)navigator.mediaSession.playbackState=state.playing?'playing':'paused'; syncArtistPlayback(); const t=tracks[state.current];document.querySelectorAll('.player [data-action=fullscreen], .player [data-action=like-current], .player [data-action=toggle-play], .player [data-action=player-track-options]').forEach(el=>el.disabled=!t);document.querySelector('#player-art').src=t?.cover || placeholderArt;document.querySelector('#player-title').textContent=t?.title || 'No track selected';updateArtistLinks(document.querySelector('#player-artist'),t);document.querySelector('#duration').textContent=t?.duration>0?formatTime(t.duration):'—:—';document.querySelectorAll('[data-action="toggle-play"]').forEach(el=>{if(el.classList.contains('main-play'))el.dataset.playing=String(state.playing);else el.innerHTML=icon(state.playing?'pause':'play');el.setAttribute('aria-busy',String(state.loading));el.setAttribute('aria-label',state.loading?'Cancel loading':state.playing?'Pause':'Play');});document.querySelectorAll('[data-action="shuffle"]').forEach(el=>{el.classList.toggle('active',state.shuffle);el.setAttribute('aria-pressed',String(state.shuffle));});document.querySelectorAll('[data-action="repeat"]').forEach(el=>{el.classList.toggle('active',state.repeat);el.setAttribute('aria-pressed',String(state.repeat));});document.querySelectorAll('[data-action="like-current"]').forEach(el=>{el.classList.toggle('liked',state.likes.has(state.current));el.setAttribute('aria-pressed',String(state.likes.has(state.current)));el.setAttribute('aria-label',state.likes.has(state.current)?'Remove current track from Liked Songs':'Add current track to Liked Songs');});document.body.classList.toggle('is-playing',state.playing);document.querySelectorAll('.track-row').forEach(row=>{const current=Number(row.dataset.track)===state.current;row.classList.toggle('current',current);row.setAttribute('aria-busy',String(current&&state.loading));const rowTrack=tracks[Number(row.dataset.track)];row.querySelector('img').src=rowTrack.cover || placeholderArt;updateArtistLinks(row.querySelector('.track-artist'),rowTrack);row.querySelector('.track-duration').textContent=rowTrack.duration>0?formatTime(rowTrack.duration):'—:—';const num=row.querySelector('.track-number');if(!num.dataset.number)num.dataset.number=num.textContent||'01';num.innerHTML=current&&state.playing?'<span class="equalizer"><i></i><i></i><i></i></span>':num.dataset.number;});refreshFavoriteButtons();updatePosition(); }
-function updatePosition() { const t=tracks[state.current] || {duration:0};const position=Math.min(state.position,t.duration);const elapsed=formatTime(position);const remaining=t.duration>0?`−${formatTime(t.duration-position)}`:'—:—';for(const id of ['progress','full-progress']){const el=document.getElementById(id);if(el){if(Number(el.max)!==t.duration)el.max=t.duration || 1;el.disabled=t.duration<=0;el.value=position;el.style.setProperty('--fill',`${t.duration>0?position/t.duration*100:0}%`);const ariaText=`${elapsed} of ${formatTime(t.duration)}`;if(el.getAttribute('aria-valuetext')!==ariaText)el.setAttribute('aria-valuetext',ariaText);}}const miniElapsed=document.querySelector('#elapsed');if(miniElapsed.textContent!==elapsed)miniElapsed.textContent=elapsed;const fullElapsed=document.querySelector('#full-elapsed');if(fullElapsed&&fullElapsed.textContent!==elapsed)fullElapsed.textContent=elapsed;const fullRemaining=document.querySelector('#full-remaining');if(fullRemaining&&fullRemaining.textContent!==remaining)fullRemaining.textContent=remaining; }
+function updatePosition() { const t=tracks[state.current] || {duration:0};const position=Math.min(state.position,t.duration);const elapsed=formatTime(position);const remaining=t.duration>0?`−${formatTime(t.duration-position)}`:'—:—';for(const id of ['progress','full-progress']){const el=document.getElementById(id);if(el){if(Number(el.max)!==t.duration)el.max=t.duration || 1;el.disabled=t.duration<=0;el.value=position;const fill=`${t.duration>0?position/t.duration*100:0}%`;el.style.setProperty('--fill',fill);el.closest('.timeline')?.style.setProperty('--played',fill);const ariaText=`${elapsed} of ${formatTime(t.duration)}`;if(el.getAttribute('aria-valuetext')!==ariaText)el.setAttribute('aria-valuetext',ariaText);}}const miniElapsed=document.querySelector('#elapsed');if(miniElapsed.textContent!==elapsed)miniElapsed.textContent=elapsed;const fullElapsed=document.querySelector('#full-elapsed');if(fullElapsed&&fullElapsed.textContent!==elapsed)fullElapsed.textContent=elapsed;const fullRemaining=document.querySelector('#full-remaining');if(fullRemaining&&fullRemaining.textContent!==remaining)fullRemaining.textContent=remaining; }
 function selectListeningProfile(user) {
   const id=user?.id ?? null;
   if(id===listeningAccount)return;
@@ -771,6 +801,7 @@ function discardUpcomingRadio() {
 }
 function startStation(seed) {
   station?.request?.abort();
+  if(!preferences.autoplay){station=null;return;}
   station={seed,tried:new Set([seed]),seen:new Set([seed]),played:new Set(),confirmed:new Set(),
     listened:new Set(),skipped:new Set(),skipStreak:0,batchSize:0,expanded:false,hasBatch:false,request:null,waiting:false};
   fetchStation(station);
@@ -1033,10 +1064,9 @@ function syncFullscreen() {
   for(const img of root.querySelectorAll('[data-full-art]'))if(img.getAttribute('src')!==art)img.src=art;
   root.querySelector('#full-title').textContent=t.title;
   const artistByline=root.querySelector('#full-artist');
-  updateArtistLinks(artistByline,t,'YouTube');
+  updateArtistLinks(artistByline,t);
   root.querySelector('#full-title').title=t.title;
   artistByline.title=artistByline.textContent;
-  root.querySelector('#full-context').textContent=t.album || 'YouTube';
   const menuButton=root.querySelector('.fullscreen-menu');
   if(menuButton.dataset.id!==String(state.current)){
     const dropdown=root.querySelector('#fullscreen-track-options');
@@ -1052,7 +1082,6 @@ function renderFullscreen() {
     <img class="fullscreen-bg" data-full-art alt="" />
     <header class="fullscreen-header">
       <button class="icon-button fullscreen-back" data-action="close-overlay" aria-label="Back" title="Back">${icon('down')}</button>
-      <div class="fullscreen-context"><span>NOW PLAYING</span><strong id="full-context"></strong></div>
       <button class="karaoke-toggle" type="button" role="switch" aria-label="Karaoke" aria-checked="false" aria-controls="karaoke-panel">
         <span class="karaoke-cover-label" aria-hidden="true">Cover</span>
         <span class="karaoke-switch-track" aria-hidden="true"></span>
@@ -1086,6 +1115,7 @@ function renderFullscreen() {
   fullscreenLayout = createFullscreenLayout(
     document.querySelector('.listening-room'), document.querySelector('.player'),
     () => state.playing ? engine.getCurrentTime() : state.position,
+    preferences.visualEffects,
   );
   updatePlayback();
   coverWave=createArtworkWave(document.querySelector('.cover-wave'),()=>({playing:state.playing,analyser:engine.getAnalyser(),track:state.current,volume:state.volume}));
@@ -1321,7 +1351,7 @@ function handleAccountMenuKey(event) {
     event.preventDefault();
     event.target.click();
   }else if(['ArrowDown','ArrowUp','Home','End'].includes(event.key)){
-    const items=[...accountMenu.querySelectorAll('[role="menuitem"]')];
+    const items=[...accountMenu.querySelectorAll('[role="menuitem"]')].filter(item=>item.getClientRects().length);
     const current=items.indexOf(event.target);
     const index=event.key==='Home'?0:event.key==='End'?items.length-1:
       (current+(event.key==='ArrowDown'?1:-1)+items.length)%items.length;
@@ -1403,7 +1433,7 @@ const actions={
   repeat:()=>{state.repeat=!state.repeat;if(state.repeat)confirmRadioTrack(state.current);updatePlayback();},
   like:el=>changeFavorite(Number(el.dataset.id)),
   'like-current':()=>changeFavorite(state.current),
-  mute:()=>{if(state.volume>0){state.previousVolume=state.volume;state.volume=0;}else state.volume=state.previousVolume||.65;setVolume(state.volume);},
+  mute:()=>setVolume(state.volume>0?0:preferences.previousVolume),
   queue:()=>state.overlay?.type==='queue'?closeOverlay():renderQueue(),
   'close-overlay':()=>closeOverlay(),
   'play-liked':()=>{const ids=[...state.likes];playWithRadio(ids[0],ids);},
@@ -1436,7 +1466,26 @@ const actions={
   'import-playlists':importPlaylists,
   about:()=>smallModal('About OpenMusic',`<p>Search YouTube Music, save liked songs and playlists to your Telegram account.</p>`)
 };
-function setVolume(value) {state.volume=value;engine.setVolume(value);for(const input of document.querySelectorAll('#volume,#full-volume')){input.value=value;input.style.setProperty('--fill',`${value*100}%`);}const button=document.querySelector('.volume-button');button.innerHTML=icon(value===0?'muted':'volume');button.setAttribute('aria-label',value===0?'Unmute':'Mute');miniWave?.wake();coverWave?.wake();syncFullscreen();}
+function setVolume(value) {
+  state.volume=value;
+  if(preferences.volume!==value){
+    preferences.volume=value;
+    if(value>0)preferences.previousVolume=value;
+    savePreferences();
+  }
+  engine.setVolume(value);
+  for(const input of document.querySelectorAll('#volume,#full-volume')){
+    input.value=value;
+    input.style.setProperty('--fill',`${value*100}%`);
+  }
+  const button=document.querySelector('.volume-button');
+  button.innerHTML=icon(value===0?'muted':'volume');
+  button.setAttribute('aria-label',value===0?'Unmute':'Mute');
+  miniWave?.wake();coverWave?.wake();syncFullscreen();
+}
+function applyVisualEffects() {
+  document.documentElement.toggleAttribute('data-static-player',!preferences.visualEffects);
+}
 document.addEventListener('click',event=>{
   const el=event.target.closest('[data-action]');
   if(rowTrackOptions.contains(event.target)){
@@ -1455,14 +1504,45 @@ document.addEventListener('click',event=>{
     }
   }else if(event.target.hasAttribute('data-backdrop'))closeOverlay();
 });
+const progressInput=document.querySelector('#progress');
+let scrubPointer=null;
+function finishScrub() {
+  scrubPointer=null;
+  progressInput.removeAttribute('data-scrubbing');
+}
+progressInput.addEventListener('pointerdown',event=>{
+  if(event.button!==0 || !event.isPrimary)return;
+  scrubPointer=event.pointerId;
+  progressInput.setAttribute('data-scrubbing','');
+});
+for(const type of ['pointerup','pointercancel']){
+  window.addEventListener(type,event=>{if(event.pointerId===scrubPointer)finishScrub();},true);
+}
+window.addEventListener('blur',finishScrub);
 document.addEventListener('input',event=>{const el=event.target;if(el.id==='library-search'){library.query=el.value;refreshLibrary({announce:true});}if(el.id==='progress'||el.id==='full-progress')seek(Number(el.value));if(el.id==='volume'||el.id==='full-volume')setVolume(Number(el.value));});
+content.addEventListener('change',event=>{
+  const {id,checked}=event.target;
+  if(id==='settings-autoplay'){
+    preferences.autoplay=checked;
+    if(!checked){
+      station?.request?.abort();
+      station=null;
+      discardUpcomingRadio();
+    }else if(state.current!==null)startStation(state.current);
+  }else if(id==='settings-visual-effects'){
+    preferences.visualEffects=checked;
+    applyVisualEffects();
+  }else return;
+  savePreferences();
+});
 document.addEventListener('submit',event=>{if(event.target.id!=='playlist-form')return;event.preventDefault();createPlaylist(event.target);});
 document.addEventListener('keydown',event=>{if(handleAccountMenuKey(event))return;const editable=['INPUT','TEXTAREA','SELECT'].includes(event.target.tagName);if(event.key==='Escape'){if(closeRowTrackOptions(true)){event.preventDefault();return;}if(!playerTrackOptions.hidden){setPlayerTrackOptions(false,true);event.preventDefault();return;}if(closeFullscreenTrackOptions(true)){event.preventDefault();return;}if(!quickPanel.hidden || quickForm.contains(event.target)){event.preventDefault();closeQuickSearch(true);return;}if(state.overlay)closeOverlay();else if(state.view==='artist')backFromArtist();}if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='k'){if(!state.overlay){event.preventDefault();openQuickSearch();}return;}if(event.code==='Space'&&!editable&&!['BUTTON','A'].includes(event.target.tagName)){event.preventDefault();togglePlay();}if(event.altKey&&!editable&&event.key==='ArrowRight'){event.preventDefault();nextTrack();}if(event.altKey&&!editable&&event.key==='ArrowLeft'){event.preventDefault();nextTrack(-1);}if(event.key==='Tab'&&state.overlay){const scope=state.overlay.type==='fullscreen'?document:overlayRoot;const els=[...scope.querySelectorAll(state.overlay.type==='fullscreen'?'.listening-room button,.listening-room input,.listening-room a,.player button,.player input,.player a':'button,input,a,[tabindex="0"]')].filter(el=>!el.disabled&&el.getClientRects().length&&getComputedStyle(el).visibility!=='hidden');if(!els.length)return;const first=els[0],last=els[els.length-1];if(event.shiftKey&&document.activeElement===first){event.preventDefault();last.focus();}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first.focus();}}});
 setInterval(()=>{if(state.playing){sampleListening();state.position=engine.getCurrentTime();updatePosition();}},250);
 window.addEventListener('pagehide',()=>{sampleListening();++state.sessionPlay;state.loading=false;if(state.playing)state.position=engine.getCurrentTime();engine.pause();state.playing=false;updatePlayback();});
+applyVisualEffects();
 miniWave=createArtworkWave(document.querySelector('.mini-art-wave'),()=>({playing:state.playing,analyser:engine.getAnalyser(),track:state.current,volume:state.volume}));
 const initialArtist=artistLinkTarget(location.hash);
-hydrateIcons();navigate(isSettingsLocation()?'settings':'home',{fromHistory:true});updateSidebar();updatePlayback();setVolume(.65);
+hydrateIcons();navigate(isSettingsLocation()?'settings':'home',{fromHistory:true});updateSidebar();updatePlayback();setVolume(state.volume);
 
 // Route headset/OS commands through the same state transitions as the visible controls.
 if ('mediaSession' in navigator) {
@@ -1537,6 +1617,7 @@ function renderAccount() {
   const initial=[...name][0];
   const avatar=document.querySelector('.topbar .profile-avatar');
   document.querySelector('.topbar-auth').hidden=Boolean(state.user);
+  mobileAccountLogin.hidden=Boolean(state.user);
   document.querySelector('.user-profile .profile-name').textContent=name;
   document.querySelector('.user-profile .profile-avatar').textContent=initial;
   avatar.textContent=initial;

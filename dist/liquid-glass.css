@@ -89,11 +89,47 @@
   .sidebar { bottom: 142px; }
 }
 @media (max-width: 720px) {
-  .player { border-radius: 24px!important; padding-bottom: 16px; }
+  .player { border-radius: 24px!important; padding-bottom: 16px; overflow: visible; }
+  .player::before { border-radius: inherit; }
   /* This wrapper must stay static: the mobile timeline is anchored to .player. */
-  .player > .playback { position: static; }
+  .player > .playback { position: static; border-radius: inherit; }
   .player .transport { position: relative; z-index: 1; }
-  .player .timeline { left: 16px; right: 16px; bottom: 1px; z-index: 1; }
+  .player .timeline {
+    --scrub-shade: #ffffff19;
+    inset: 0;
+    align-items: flex-start;
+    margin: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    background:
+      linear-gradient(90deg, #c2c2c2 var(--played, 0%), #ffffff24 var(--played, 0%)) top / 100% 2px no-repeat,
+      linear-gradient(var(--scrub-shade), var(--scrub-shade)) left / var(--played, 0%) 100% no-repeat;
+  }
+  .player .timeline:has(#progress[data-scrubbing]) { --scrub-shade: #ffffff30; }
+  .player #progress {
+    position: relative;
+    z-index: 2;
+    height: 22px;
+    border-radius: 0;
+    background: transparent;
+    pointer-events: auto;
+    touch-action: none;
+  }
+  .player #progress::-webkit-slider-runnable-track { height: 100%; background: transparent; }
+  .player #progress::-moz-range-track { height: 100%; background: transparent; }
+  .player #progress::-webkit-slider-thumb {
+    width: 6px;
+    height: 6px;
+    margin-top: -2px;
+    box-shadow: none;
+  }
+  .player #progress::-moz-range-thumb {
+    width: 6px;
+    height: 6px;
+    transform: translateY(-10px);
+    box-shadow: none;
+  }
+  .player #progress:focus-visible { outline-offset: -2px; }
   .mobile-nav {
     background: #141414d9;
     backdrop-filter: blur(18px) grayscale(1);

@@ -124,6 +124,29 @@ test('external pause and resume synchronize actual playback', async () => {
   assert.equal(paused,1); // Intentional pause is already handled by the caller.
 });
 
+test('a same-origin relay reports playback and track completion with a relative source', async () => {
+  let playing=0, ended=0, source='', sourceWrites=0;
+  const engine=new AudioEngine(()=>ended++,()=>{},()=>playing++);
+  const track={video_id:'VALID_ID_11',stream_url:'/api/v1/audio/relay'};
+  // HTMLAudioElement.src resolves the URL, while the attribute keeps its original value.
+  Object.defineProperty(engine.audio,'src',{
+    get:()=>source ? new URL(source,'https://music.example').href : '',
+    set:value=>{source=value;sourceWrites++;},
+  });
+  engine.audio.getAttribute=name=>name==='src' ? source : null;
+
+  await engine.play(track,0);
+  assert.equal(playing,1);
+  engine.pause();
+  await engine.play(track,15);
+  assert.equal(sourceWrites,1);
+  assert.equal(playing,2);
+  engine.audio.paused=true;
+  engine.audio.ended=true;
+  engine.audio.dispatchEvent(new Event('ended'));
+  assert.equal(ended,1);
+});
+
 test('queued pause from the previous track cannot stop the new source', async () => {
   let paused=0;
   const engine=new AudioEngine(()=>{},()=>{},()=>{},()=>paused++);

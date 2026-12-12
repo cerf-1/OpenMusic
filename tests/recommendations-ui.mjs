@@ -124,6 +124,60 @@ async function scenario(run, {recommend, user=null, likes=[]}) {
 const seed=(song,expanded=false)=>({video_id:song.video_id,...(expanded?{expanded}:{})});
 
 try {
+  await scenario(async ({page,calls,quickPlay,nowPlaying,stopped,media,openQueue,close,waitQueue})=>{
+    async function openSettings() {
+      await page.locator('.sidebar [data-action="account-menu"]').click();
+      await page.getByRole('menuitem',{name:'Settings'}).click();
+    }
+
+    await page.locator('#custom-playlists .collection-item').click();
+    await page.locator('.modal .track-row').filter({hasText:manual.title}).locator('[data-action=track-menu]').click();
+    await page.getByRole('button',{name:'Play next',exact:true}).click();
+    await close();
+    await quickPlay(b);
+    await nowPlaying(b);
+    await openQueue();
+    await waitQueue(b,manual,r1);
+    await close();
+
+    await openSettings();
+    const autoplay=page.getByRole('switch',{name:'Autoplay',exact:true});
+    const effects=page.getByRole('switch',{name:'Player visual effects'});
+    const playerVolume=page.locator('#volume');
+    assert.equal(await page.locator('.settings-page').getByRole('slider').count(),0);
+    await autoplay.uncheck();
+    await effects.uncheck();
+    await playerVolume.fill('0.32');
+    await page.locator('.volume-button').click();
+    assert.equal(await playerVolume.inputValue(),'0');
+    assert.equal(await page.locator('.mini-art-wave').isVisible(),false);
+    await page.locator('.fullscreen-button').click();
+    await page.locator('.listening-room').waitFor();
+    assert.equal(await page.locator('.cover-wave').isVisible(),false);
+    assert.equal(await page.locator('.fullscreen-particle-layer').count(),0);
+    await close();
+
+    await openQueue();
+    await waitQueue(b,manual);
+    await media('finish');
+    await nowPlaying(manual);
+    const requestCount=calls.length;
+    await media('finish');
+    await stopped();
+    await waitQueue(manual);
+    assert.equal(calls.length,requestCount);
+
+    await page.reload();
+    assert.equal(await autoplay.isChecked(),false);
+    assert.equal(await effects.isChecked(),false);
+    assert.equal(await playerVolume.inputValue(),'0');
+    await page.locator('.volume-button').click();
+    assert.equal(await playerVolume.inputValue(),'0.32');
+    await autoplay.check();
+    await effects.check();
+    await page.locator('.mini-art-wave').waitFor({state:'visible'});
+  },{user:{id:42,name:'Settings Listener'},recommend:()=>[r1]});
+
   let sendA,sendB;
   const pendingA=new Promise(resolve=>{sendA=resolve;});
   const pendingB=new Promise(resolve=>{sendB=resolve;});

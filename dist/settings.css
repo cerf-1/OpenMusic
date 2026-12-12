@@ -34,6 +34,10 @@
 }
 #account-menu [aria-disabled="true"] { color: var(--muted); cursor: default; }
 #account-menu [aria-disabled="true"]:hover { background: transparent; }
+#account-menu .mobile-account-login { display: none; }
+@media (max-width: 720px) {
+  #account-menu .mobile-account-login:not([hidden]) { display: flex; }
+}
 
 .settings-page { max-width: 720px; margin: clamp(24px, 5vw, 52px) 0 48px; }
 .settings-page h1 {
@@ -56,3 +60,78 @@
 .settings-account h2 { font-size: 16px; }
 .settings-account p { margin-top: 6px; color: var(--muted); overflow-wrap: anywhere; }
 .settings-account .secondary-button[hidden] { display: none; }
+
+.settings-device-note {
+  margin: 24px 0 12px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.settings-group {
+  margin-top: 12px;
+  padding: clamp(16px, 3vw, 24px);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--paper);
+}
+.settings-group h2 {
+  margin-bottom: 4px;
+  font-size: 16px;
+}
+.settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 20px;
+  min-height: 48px;
+  padding-top: 12px;
+  font-size: 14px;
+  font-weight: 650;
+  cursor: pointer;
+}
+.settings-row small {
+  display: block;
+  margin-top: 5px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.5;
+}
+.settings-switch {
+  appearance: none;
+  flex: 0 0 auto;
+  width: 42px;
+  height: 24px;
+  margin: 0;
+  padding: 3px;
+  border: 1px solid var(--muted);
+  border-radius: 99px;
+  background: var(--paper);
+  color: var(--ink);
+  cursor: pointer;
+}
+.settings-switch::before {
+  display: block;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: currentColor;
+  content: '';
+}
+.settings-switch:checked {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--paper);
+}
+.settings-switch:checked::before { transform: translateX(18px); }
+.settings-row input:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 3px;
+}
+.settings-switch:checked:focus-visible { outline-color: var(--accent); }
+@media (forced-colors: active) {
+  .settings-switch { appearance: auto; }
+  .settings-switch::before { content: none; }
+}
+
+[data-static-player] :is(.mini-art-wave, .cover-wave) { display: none; }

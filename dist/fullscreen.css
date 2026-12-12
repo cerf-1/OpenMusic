@@ -26,7 +26,6 @@ html:has(> body.has-fullscreen){scrollbar-gutter:stable}
   box-sizing: border-box;
 }
 .fullscreen-back { grid-area: 1 / 1; }
-.fullscreen-context { grid-area: 1 / 2; }
 .fullscreen-menu-group { grid-area: 1 / 5; }
 .listening-room .icon-button{width:40px;height:40px;color:#dbdbdb;border-radius:50%;flex-shrink:0}
 .listening-room .icon-button:hover{background:#ffffff12;color:#fff}
@@ -173,7 +172,7 @@ html:has(> body.has-fullscreen){scrollbar-gutter:stable}
 .listening-details .artist-link{color:inherit}
 @keyframes room-enter{from{opacity:0}to{opacity:1}}
 /* Desktop uses the persistent player; mobile rearranges the same live controls. */
-.fullscreen-context,.fullscreen-menu-group{display:none}
+.fullscreen-menu-group{display:none}
 .listening-controls:empty{display:none}
 @media(max-width:720px){
  html:has(> body.has-fullscreen){scrollbar-gutter:auto}
@@ -185,9 +184,6 @@ html:has(> body.has-fullscreen){scrollbar-gutter:stable}
    padding: calc(12px + env(safe-area-inset-top)) clamp(10px, 3vw, 20px) 12px;
    gap: 4px;
  }
- .fullscreen-context{display:block;text-align:center;min-width:0}
- .fullscreen-context span{display:block;font-size:9px;font-weight:650;letter-spacing:1.1px;color:#a7a7a7;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
- .fullscreen-context strong{display:block;margin-top:3px;font-size:13px;font-weight:750;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
  .fullscreen-menu-group{display:block;position:relative;z-index:2}
  .fullscreen-menu svg{transform:rotate(90deg)}
  .fullscreen-menu[aria-expanded="true"]{background:#ffffff20}
@@ -268,10 +264,6 @@ html:has(> body.has-fullscreen){scrollbar-gutter:stable}
  .listening-controls .transport .secondary{color:#979797}
  .listening-controls .transport .icon-button.active{color:#c8c8c8}
  .listening-room button:focus-visible{outline:2px solid #cecece;outline-offset:4px}
-}
-@media(max-width:360px){
- .fullscreen-context span { white-space: normal; line-height: 1.15; }
- .fullscreen-context strong { font-size: 12px; }
 }
 @media(max-width:720px) and (max-height:600px){
  .listening-layout{gap:12px;padding-bottom:calc(16px + env(safe-area-inset-bottom))}
