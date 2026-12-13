@@ -10,6 +10,11 @@ try {
   const page=await context.newPage();
   page.on('pageerror', error=>errors.push(error.message));
   let user=null,failSave=false,failLogout=false,resolveCalls=[];
+  const avatarUrl='https://telegram-avatar.example/profile.jpg';
+  let avatarAvailable=false;
+  await page.route(avatarUrl,route=>avatarAvailable
+    ? route.fulfill({path:new URL('../dist/assets/cover-coast.jpg',import.meta.url).pathname,contentType:'image/jpeg'})
+    : route.fulfill({status:404}));
   const saved={track:[],album:[]};
   const json=(route,status,data)=>route.fulfill({status,contentType:'application/json',body:JSON.stringify(data)});
   await page.route('**/api/v1/**',async route=>{
@@ -103,12 +108,20 @@ try {
   assert.equal(await telegram.locator('svg').count(),1);
   assert.equal(saved.track.length,0);
   // Enter an account with a persisted YouTube favorite; no search is needed.
-  user={id:1,name:'Test Listener',username:'listener'};
+  user={id:1,name:'Test Listener',username:'listener',avatar:avatarUrl};
   saved.track=[{type:'track',source:'youtube',source_id:'Abcdefghijk',title:'Saved YouTube',artist:'Remote Artist',cover:'https://i.ytimg.com/vi/Abcdefghijk/mqdefault.jpg',duration_seconds:123}];
   await page.reload();
   const profile=page.locator('.sidebar').getByRole('button',{name:'Test Listener',exact:true});
+  const topbarProfile=page.locator('.topbar .profile-avatar');
   await profile.waitFor();
-  assert.equal(await profile.locator('.profile-avatar').textContent(),'T');
+  await page.waitForFunction(()=>[...document.querySelectorAll('.profile-avatar')]
+    .every(avatar=>avatar.textContent==='T'));
+  avatarAvailable=true;
+  await page.reload();
+  await profile.waitFor();
+  await page.waitForFunction(url=>[...document.querySelectorAll('.profile-avatar')]
+    .every(avatar=>avatar.firstElementChild?.src===url && avatar.firstElementChild.naturalWidth>0),avatarUrl);
+  assert.equal(await topbarProfile.getAttribute('aria-label'),'Test Listener');
   await page.locator('[data-action="navigate"][data-view="liked"]').first().click();
   await page.getByText('Saved YouTube',{exact:true}).waitFor();
   await page.locator('.track-text').click();
@@ -143,6 +156,7 @@ try {
   await page.getByText('Could not log out. Try again.',{exact:true}).waitFor({state:'hidden'});
   await settingsHeading.waitFor();
   await page.getByRole('button',{name:'Guest',exact:true}).waitFor();
+  assert.equal(await page.locator('.profile-avatar img').count(),0);
   await page.locator('[data-action="navigate"][data-view="liked"]').first().click();
   assert.equal(await page.locator('.track-row').count(),0);
   assert.equal(await page.getByText('Saved YouTube',{exact:true}).count(),0);

@@ -23,18 +23,21 @@
 .topbar-login:hover { background: #dedede; }
 
 .profile-avatar {
+  position: relative;
   display: grid;
   place-items: center;
   flex: 0 0 auto;
   width: 44px;
   height: 44px;
   padding: 0;
+  overflow: hidden;
   border-radius: 50%;
   background: #383838;
   color: #d9d9d9;
   font-size: 14px;
   font-weight: 700;
 }
+.profile-avatar img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .topbar-actions > .profile-avatar { display: none; }
 button.profile-avatar:hover, .user-profile:hover .profile-avatar { background: #484848; }
 

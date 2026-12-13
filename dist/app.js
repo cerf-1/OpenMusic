@@ -1791,13 +1791,23 @@ function clearAccount() {
 function renderAccount() {
   const name=state.user?.name || 'Guest';
   const initial=[...name][0];
-  const avatar=document.querySelector('.topbar .profile-avatar');
+  const avatarUrl=state.user?.avatar;
+  const topbarAvatar=document.querySelector('.topbar .profile-avatar');
   document.querySelector('.topbar-auth').hidden=Boolean(state.user);
   mobileAccountLogin.hidden=Boolean(state.user);
   document.querySelector('.user-profile .profile-name').textContent=name;
-  document.querySelector('.user-profile .profile-avatar').textContent=initial;
-  avatar.textContent=initial;
-  avatar.setAttribute('aria-label',name);
+  for(const avatar of [document.querySelector('.user-profile .profile-avatar'),topbarAvatar]){
+    avatar.textContent=initial;
+    if(typeof avatarUrl==='string' && avatarUrl.startsWith('https://')){
+      const photo=document.createElement('img');
+      photo.alt='';
+      photo.referrerPolicy='no-referrer';
+      photo.addEventListener('error',()=>photo.replaceWith(initial),{once:true});
+      photo.src=avatarUrl;
+      avatar.replaceChildren(photo);
+    }
+  }
+  topbarAvatar.setAttribute('aria-label',name);
   if(state.view==='settings'){
     content.querySelector('#settings-account-name').textContent=name;
     content.querySelector('[data-action="retry-account"]').hidden=!state.user;
