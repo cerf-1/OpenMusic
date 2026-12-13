@@ -24,7 +24,7 @@ const similarId='UC'+'a'.repeat(22);
 const sameArtist={...r1,artist_credits:[{name:r1.artist,browse_id:similarId}],album:{id:'MPREb_test',title:'A Release'}};
 const release={...sameArtist.album,cover_link:r1.cover_link,artist_credits:sameArtist.artist_credits,tracks:[sameArtist,r2]};
 
-async function scenario(run, {recommend, user=null, likes=[]}) {
+async function scenario(run, {recommend, discover, user=null, likes=[]}) {
   const page=await browser.newPage({viewport:{width:1440,height:900}});
   page.setDefaultTimeout(6000);
   const calls=[],errors=[];
@@ -87,6 +87,11 @@ async function scenario(run, {recommend, user=null, likes=[]}) {
     }
     if(path.endsWith('/discovery')){
       const {artists,album_ids}=request.postDataJSON();
+      if(discover){
+        const json=await discover({artists,album_ids});
+        await route.fulfill({json}).catch(()=>{});
+        return;
+      }
       const profiles=artists.filter(artist=>artist.name===r1.artist)
         .map(artist=>({...artist,browse_id:similarId,header_image:'/assets/cover-night.jpg'}));
       return route.fulfill({json:{artists:profiles,albums:album_ids.includes(release.id)?[release]:[]}});
@@ -124,6 +129,53 @@ async function scenario(run, {recommend, user=null, likes=[]}) {
 const seed=(song,expanded=false)=>({video_id:song.video_id,...(expanded?{expanded}:{})});
 
 try {
+  const newRelease={id:'MPREb_new',title:'New Release',cover_link:x1.cover_link,tracks:[x1]};
+  const newTrack={...x1,album:{id:newRelease.id,title:newRelease.title}};
+  let releaseTracks,releaseDiscovery;
+  const delayedTracks=new Promise(resolve=>{releaseTracks=resolve;});
+  const delayedDiscovery=new Promise(resolve=>{releaseDiscovery=resolve;});
+  await scenario(async ({page,quickPlay,nowPlaying})=>{
+    const snapshot=()=>page.locator('#home-radio').evaluate(home=>[
+      [...home.querySelectorAll('#home-tracks .track-title')].map(el=>el.textContent),
+      [...home.querySelectorAll('.artist-card strong')].map(el=>el.textContent),
+      [...home.querySelectorAll('.album-name')].map(el=>el.textContent)
+    ]);
+    await page.getByRole('button',{name:release.title,exact:true}).waitFor();
+    const previous=[[r1.title],[r1.artist],[release.title]];
+    assert.deepEqual(await snapshot(),previous);
+    await quickPlay(a);
+    await nowPlaying(a);
+    const tracksRequested=page.waitForRequest(request=>request.url().endsWith('/recommendations')
+      && request.postDataJSON().expanded && request.postDataJSON().video_id===a.video_id);
+    await page.locator('.player [data-action=like-current]').click();
+    await tracksRequested;
+    assert.deepEqual(await snapshot(),previous);
+
+    const discoveryRequested=page.waitForRequest(request=>request.url().endsWith('/discovery')
+      && request.postDataJSON().album_ids.includes(newRelease.id));
+    releaseTracks();
+    await discoveryRequested;
+    assert.deepEqual(await snapshot(),previous);
+    assert.equal(await page.locator('#home-radio [role=status]').count(),0);
+
+    releaseDiscovery();
+    await page.getByRole('button',{name:newRelease.title,exact:true}).waitFor();
+    assert.deepEqual(await snapshot(),[[x1.title,r1.title],[x1.artist,r1.artist],[newRelease.title,release.title]]);
+  },{
+    user:{id:3,name:'Returning Listener'},
+    likes:[{...b,source:'youtube',source_id:b.video_id}],
+    recommend:async ({video_id,expanded})=>{
+      if(video_id===b.video_id)return [sameArtist];
+      if(!expanded)return [];
+      await delayedTracks;
+      return [newTrack];
+    },
+    discover:async ({artists,album_ids})=>{
+      if(album_ids.includes(newRelease.id))await delayedDiscovery;
+      return {artists,albums:album_ids.map(id=>id===release.id?release:newRelease)};
+    }
+  });
+
   await scenario(async ({page,calls,quickPlay,nowPlaying,stopped,media,openQueue,close,waitQueue})=>{
     async function openSettings() {
       await page.locator('.sidebar [data-action="account-menu"]').click();
@@ -185,6 +237,7 @@ try {
     await page.locator('#custom-playlists .collection-item').click();
     await page.locator('.modal .track-row').filter({hasText:manual.title}).locator('[data-action=track-menu]').click();
     await page.locator('[data-action=queue-track]').click();
+    await close();
     await quickPlay(a);
     await nowPlaying(a);
     await quickPlay(b);

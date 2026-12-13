@@ -53,7 +53,7 @@ function hydrateIcons(root=document) { root.querySelectorAll('[data-icon]').forE
 const esc = value => String(value).replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const tracks = [];
 const placeholderArt = './assets/hero.png';
-let station = null, homeRadio = null;
+let station = null, homeRadio = null, homeRadioRequest = null;
 let listeningProfile = {};
 let listeningAccount = null, listeningRequests = Promise.resolve();
 let playlistBusy = false;
@@ -156,19 +156,20 @@ function homeRepeatContent() {
 }
 function homeTracksContent() {
   const heading='<div class="section-heading"><h2 id="home-tracks-heading">For you</h2></div>';
-  if(!homeRadio)return `${heading}<p class="search-meta">Listen to or like songs to get recommendations.</p>`;
-  if(!homeRadio.trackIds)return `${heading}<p class="search-meta" role="status">Finding tracks…</p>`;
-  const repeated=new Set(rankListening(listeningProfile.history || {})
+  if(!homeRadio)return homeRadioRequest
+    ? `${heading}<p class="search-meta" role="status">Finding tracks…</p>`
+    : `${heading}<p class="search-meta">Listen to or like songs to get recommendations.</p>`;
+  const repeated=new Set(rankListening(homeRadio.history || {})
     .filter(entry=>entry.listens>=2).map(entry=>entry.track.video_id));
   const ids=homeRadio.trackIds.filter(id=>!repeated.has(tracks[id].video_id)).slice(0,16);
   return `${heading}${ids.length ? `<div class="recent-tracks">${ids.map((id,i)=>trackRow(id,i)).join('')}</div>` :
     '<p class="search-meta">No track recommendations available yet.</p>'}`;
 }
 function homeDiscoveryContent() {
-  const {albums,discovering,seeds}=homeRadio || {};
-  const excluded=heardArtists(rankListening(listeningProfile.history || {}),seeds || []);
+  if(!homeRadio && homeRadioRequest)return '<p class="search-meta" role="status">Finding albums and artists…</p>';
+  const {albums,history,seeds}=homeRadio || {};
+  const excluded=heardArtists(rankListening(history || {}),seeds || []);
   const artists=[...(homeRadio?.artists.values() || [])].filter(artist=>!excluded.has(artistKey(artist.name)));
-  if(discovering)return '<p class="search-meta" role="status">Finding albums and artists…</p>';
   return `
   ${artists.length?`<section class="section artists-section" aria-labelledby="home-artists-heading">
     <div class="section-heading"><h2 id="home-artists-heading">Artists to explore</h2></div>
@@ -213,11 +214,14 @@ function syncAlbumPlayback() {
     button.setAttribute('aria-label',`${playing?'Pause':'Play'} ${album.title}`);
   });
 }
-function renderHomeRadio() {
+function renderHomeRepeat() {
   const repeat=document.querySelector('#home-repeat');
+  if(repeat)repeat.innerHTML=homeRepeatContent();
+  refreshFavoriteButtons();
+}
+function renderHomeRecommendations() {
   const recommended=document.querySelector('#home-tracks');
   const discovery=document.querySelector('#home-discovery');
-  if(repeat)repeat.innerHTML=homeRepeatContent();
   if(recommended)recommended.innerHTML=homeTracksContent();
   if(discovery)discovery.innerHTML=homeDiscoveryContent();
   refreshFavoriteButtons();
@@ -649,7 +653,8 @@ function selectListeningProfile(user) {
   listeningProfile={};
   listeningRequests=Promise.resolve();
   discoveryRotation=null;
-  homeRadio?.controller.abort();
+  homeRadioRequest?.controller.abort();
+  homeRadioRequest=null;
   homeRadio=null;
   activeListen=null;
   if(state.playing)resumeListening();
@@ -657,7 +662,7 @@ function selectListeningProfile(user) {
 function updateListening(data) {
   Object.assign(listeningProfile,data);
   refreshLibrary();
-  renderHomeRadio();
+  renderHomeRepeat();
   loadHomeRadio();
 }
 function queueListening(epoch, request) {
@@ -732,12 +737,16 @@ function confirmRadioTrack(id) {
 }
 async function loadHomeRadio() {
   if(state.view!=='home' || !listeningReady)return;
-  const history=rankListening(listeningProfile.history || {});
-  const candidates=[...history.map(entry=>entry.track),...[...state.likes].map(id=>tracks[id])];
+  const history=listeningProfile.history;
+  const ranked=rankListening(history || {});
+  const candidates=[...ranked.map(entry=>entry.track),...[...state.likes].map(id=>tracks[id])];
   if(!candidates.length){
-    homeRadio?.controller.abort();
-    homeRadio=null;
-    renderHomeRadio();
+    if(homeRadio || homeRadioRequest){
+      homeRadioRequest?.controller.abort();
+      homeRadioRequest=null;
+      homeRadio=null;
+      renderHomeRecommendations();
+    }
     return;
   }
   if(discoveryRotation===null){
@@ -748,39 +757,39 @@ async function loadHomeRadio() {
   }
   const seeds=discoverySeeds(candidates,discoveryRotation);
   const key=seeds.map(track=>track.video_id).join(',');
-  if(homeRadio?.key===key)return;
-  homeRadio?.controller.abort();
-  const radio={key,seeds,controller:new AbortController(),trackIds:null,artists:new Map(),albums:new Map(),discovering:true};
-  homeRadio=radio;
-  renderHomeRadio();
-  const signal=radio.controller.signal, batches=[];
+  if(homeRadioRequest?.key===key)return;
+  homeRadioRequest?.controller.abort();
+  homeRadioRequest=null;
+  if(homeRadio?.key===key){
+    if(homeRadio.history!==history){
+      homeRadio.history=history;
+      renderHomeRecommendations();
+    }
+    return;
+  }
+  const request={key,controller:new AbortController()};
+  homeRadioRequest=request;
+  if(!homeRadio)renderHomeRecommendations();
+  const signal=request.controller.signal, batches=[];
   for(const seed of seeds){
     batches.push(await recommendTracks(seed.video_id,signal,{expanded:true}));
     if(signal.aborted)return;
   }
   const items=[...new Map(interleave(batches).map(item=>[item.video_id,item])).values()];
   const seedIds=new Set(seeds.map(track=>track.video_id));
-  radio.trackIds=items.map(registerTrack).filter(id=>!seedIds.has(tracks[id].video_id));
-  const recommended=document.querySelector('#home-tracks');
-  if(recommended){
-    recommended.innerHTML=homeTracksContent();
-    refreshFavoriteButtons();
+  if(!items.length && homeRadio){
+    // The recommendation endpoint also returns an empty list when upstream is unavailable.
+    homeRadioRequest=null;
+    return;
   }
-  await loadHomeDiscovery(radio,items,signal);
-}
-async function loadHomeDiscovery(radio, items, signal) {
-  const excluded=heardArtists(rankListening(listeningProfile.history || {}),radio.seeds);
-  const credits=artistCredits({artist_credits:items.flatMap(artistCredits)}).filter(credit=>!excluded.has(artistKey(credit.name)));
-  const knownNames=new Set(credits.filter(credit=>credit.browse_id).map(credit=>artistKey(credit.name)));
-  const candidates=credits.filter(credit=>credit.browse_id || !knownNames.has(artistKey(credit.name))).slice(0,12);
-  const albumIds=[...new Set(items.flatMap(item=>item.album?.id?[item.album.id]:[]))].slice(0,12);
-  const {artists,albums}=candidates.length||albumIds.length
-    ? await discoverMusic(candidates,albumIds,signal) : {artists:[],albums:[]};
-  if(signal.aborted || homeRadio!==radio)return;
+  const {artistCandidates,artists,albums}=await loadHomeDiscovery(items,seeds,signal);
+  if(signal.aborted || homeRadioRequest!==request)return;
 
+  const trackIds=items.map(registerTrack).filter(id=>!seedIds.has(tracks[id].video_id));
+  const radio={key,seeds,history:listeningProfile.history,trackIds,artists:new Map(),albums:new Map()};
   const byId=new Map(artists.map(artist=>[artist.browse_id,artist]));
   const byName=new Map(artists.map(artist=>[artistKey(artist.name),artist]));
-  for(const credit of candidates){
+  for(const credit of artistCandidates){
     const nameKey=artistKey(credit.name);
     const profile=credit.browse_id?byId.get(credit.browse_id):byName.get(nameKey);
     const artist=profile || credit;
@@ -789,9 +798,19 @@ async function loadHomeDiscovery(radio, items, signal) {
   for(const {id,title,cover_link,artist_credits,tracks:albumTracks} of albums){
     radio.albums.set(id,{id,title,cover:cover_link || placeholderArt,artist_credits,tracks:albumTracks.map(registerTrack)});
   }
-  radio.discovering=false;
-  const region=document.querySelector('#home-discovery');
-  if(region)region.innerHTML=homeDiscoveryContent();
+  homeRadio=radio;
+  homeRadioRequest=null;
+  renderHomeRecommendations();
+}
+async function loadHomeDiscovery(items, seeds, signal) {
+  const excluded=heardArtists(rankListening(listeningProfile.history || {}),seeds);
+  const credits=artistCredits({artist_credits:items.flatMap(artistCredits)}).filter(credit=>!excluded.has(artistKey(credit.name)));
+  const knownNames=new Set(credits.filter(credit=>credit.browse_id).map(credit=>artistKey(credit.name)));
+  const artistCandidates=credits.filter(credit=>credit.browse_id || !knownNames.has(artistKey(credit.name))).slice(0,12);
+  const albumIds=[...new Set(items.flatMap(item=>item.album?.id?[item.album.id]:[]))].slice(0,12);
+  const {artists,albums}=artistCandidates.length||albumIds.length
+    ? await discoverMusic(artistCandidates,albumIds,signal) : {artists:[],albums:[]};
+  return {artistCandidates,artists,albums};
 }
 function discardUpcomingRadio() {
   const before=state.queue.slice(0,state.queuePosition+1);
@@ -1603,7 +1622,8 @@ function clearAccount() {
     state.current=null;state.position=0;state.loading=false;state.playing=false;
     state.queue=[];state.queuePosition=-1;state.manualQueue.clear();state.radioQueue.clear();state.playbackAlbum=null;
     selectListeningProfile(null);
-    renderHomeRadio();
+    renderHomeRepeat();
+    renderHomeRecommendations();
     loadHomeRadio();
     if(state.view==='artist')navigate('home');
   }
@@ -1729,8 +1749,10 @@ async function loadAccount() {
   try {
     const user=await favorites.me();
     if(epoch!==state.authEpoch)return;
-    if(state.user?.id!==user.id){state.playlists=[];updateSidebar();}
-    state.user=user;state.authError='';selectListeningProfile(user);renderAccount();renderHomeRadio();
+    const accountChanged=state.user?.id!==user.id;
+    if(accountChanged){state.playlists=[];state.likes.clear();updateSidebar();}
+    state.user=user;state.authError='';selectListeningProfile(user);renderAccount();renderHomeRepeat();
+    if(accountChanged)renderHomeRecommendations();
     if(state.overlay?.type==='sign-in')closeOverlay();
     refreshLibrary();
     const results=await Promise.allSettled([readFavorites(epoch),readSavedAlbums(epoch),readFollowedArtists(epoch),
@@ -1797,4 +1819,4 @@ function openArtistLocation() {
 window.addEventListener('popstate',restoreSettingsHistory);
 window.addEventListener('hashchange',openArtistLocation);
 if(!isSettingsLocation() && initialArtist.name)openArtist(initialArtist.name,initialArtist.browseId);
-loadAccount().then(()=>{listeningReady=true;refreshLibrary();renderHomeRadio();loadHomeRadio();});
+loadAccount().then(()=>{listeningReady=true;refreshLibrary();renderHomeRepeat();loadHomeRadio();});
