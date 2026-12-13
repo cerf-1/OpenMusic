@@ -772,15 +772,15 @@ async function loadHomeDiscovery(radio, items, signal) {
   const excluded=heardArtists(rankListening(listeningProfile.history || {}),radio.seeds);
   const credits=artistCredits({artist_credits:items.flatMap(artistCredits)}).filter(credit=>!excluded.has(artistKey(credit.name)));
   const knownNames=new Set(credits.filter(credit=>credit.browse_id).map(credit=>artistKey(credit.name)));
-  const candidates=credits.filter(credit=>credit.browse_id || !knownNames.has(artistKey(credit.name)));
+  const candidates=credits.filter(credit=>credit.browse_id || !knownNames.has(artistKey(credit.name))).slice(0,12);
   const albumIds=[...new Set(items.flatMap(item=>item.album?.id?[item.album.id]:[]))].slice(0,12);
   const {artists,albums}=candidates.length||albumIds.length
-    ? await discoverMusic(candidates.slice(0,24),albumIds,signal) : {artists:[],albums:[]};
+    ? await discoverMusic(candidates,albumIds,signal) : {artists:[],albums:[]};
   if(signal.aborted || homeRadio!==radio)return;
 
   const byId=new Map(artists.map(artist=>[artist.browse_id,artist]));
   const byName=new Map(artists.map(artist=>[artistKey(artist.name),artist]));
-  for(const credit of candidates.slice(0,24)){
+  for(const credit of candidates){
     const nameKey=artistKey(credit.name);
     const profile=credit.browse_id?byId.get(credit.browse_id):byName.get(nameKey);
     const artist=profile || credit;
