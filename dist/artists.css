@@ -10,6 +10,7 @@
 .now-playing-info > button { display: block; max-width: 100%; padding: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .now-playing-info > .artist-byline { font-size: 12px; margin-top: 4px; }
 .artist-grid { display: grid; grid-template-columns: repeat(6,minmax(0,1fr)); gap: 22px; }
+.artists-section .artist-grid { grid-template-columns: repeat(12,minmax(0,1fr)); gap: 10px; }
 .artist-card { min-width: 0; padding: 0; text-align: left; }
 .artist-card > .artist-avatar { position: relative; display: grid; place-items: center; aspect-ratio: 1; overflow: hidden; border-radius: 50%; background: var(--paper); margin: 0; }
 .artist-avatar svg { width: 38%; height: 38%; }
@@ -58,12 +59,14 @@
 .artist-page .album-grid { grid-template-columns: repeat(4,minmax(0,1fr)); }
 @media (max-width:1200px) {
   .artist-grid { grid-template-columns: repeat(3,minmax(0,1fr)); gap: 24px; }
+  .artists-section .artist-grid { grid-template-columns: repeat(6,minmax(0,1fr)); }
   .artist-columns { grid-template-columns: minmax(0,1fr) 190px; gap: 24px; }
 }
 @media (max-width:980px) { .artist-columns { grid-template-columns: minmax(0,1fr); } .artist-pick { max-width: 360px; } }
 @media (max-width:720px) {
   .artist-grid { display: flex; overflow-x: auto; gap: 20px; margin: 0 -20px; padding: 0 20px 14px; scroll-snap-type: x proximity; }
   .artist-card { flex: 0 0 124px; scroll-snap-align: start; }
+  .artists-section .artist-card { flex-basis: 62px; }
   .artist-card strong { font-size: 13px; }
   .artist-card > span { font-size: 11px; }
   .artist-hero:has(.artist-header-image) { min-height: clamp(270px,72vw,340px); }
