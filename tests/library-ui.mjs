@@ -146,7 +146,8 @@ try {
   await results.getByRole('button',{name:/Northbound/}).waitFor();
 
   failAlbumLoad=true;
-  await page.reload();
+  // Start outside Home so the liked album has to load its own tracks.
+  await page.goto(origin+'/settings');
   await library();
   await page.locator('#custom-playlists .collection-item').filter({hasText:'Night ride'}).waitFor();
   await filter('Albums');

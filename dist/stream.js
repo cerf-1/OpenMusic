@@ -38,12 +38,13 @@ export async function discoverMusic(artists, album_ids, signal) {
     const data = response.ok ? await response.json() : null;
     return {
       artists:Array.isArray(data?.artists) ? data.artists : [],
-      albums:Array.isArray(data?.albums) ? data.albums : []
+      albums:Array.isArray(data?.albums) ? data.albums : [],
+      ok:Array.isArray(data?.artists) && Array.isArray(data?.albums)
     };
   } catch {
     // The radio queue is available while discovery is loading or unavailable.
   }
-  return {artists:[],albums:[]};
+  return {artists:[],albums:[],ok:false};
 }
 
 function audioSource(audio) {

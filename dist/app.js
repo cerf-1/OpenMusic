@@ -3,7 +3,7 @@ import { artistBrowseId, artistCredits, artistKey, artistLabel, artistProfile } 
 import { API_BASE } from './config.js';
 import { FavoritesClient, favoriteIdentity, favoriteMetadata } from './favorites.js?v=3';
 import { createArtworkWave } from './artwork-wave.js?v=9';
-import { AudioEngine, searchTracks, recommendTracks, discoverMusic } from './stream.js?v=14';
+import { AudioEngine, searchTracks, recommendTracks, discoverMusic } from './stream.js?v=15';
 import { discoverySeeds, diversifyByArtist, heardArtists, interleave, rankListening, recordListening } from './recommendations.js';
 import { createFullscreenLayout } from './fullscreen.js?v=14';
 import { createPlayerMaterial } from './liquid-glass.js?v=3';
@@ -55,7 +55,8 @@ const tracks = [];
 const tracksByVideoId = new Map();
 const placeholderArt = './assets/hero.png';
 let station = null, homeRadio = null, homeRadioRequest = null;
-let listeningProfile = {};
+const guestHistoryKey = 'openmusic-guest-listening:v1';
+let listeningProfile = {history:readSaved(guestHistoryKey, {}, true)};
 let listeningAccount = null, listeningRequests = Promise.resolve();
 let playlistBusy = false;
 let listeningReady = false, discoveryRotation = null, activeListen = null;
@@ -71,7 +72,13 @@ const engine = new AudioEngine(trackEnded, message => {
   sampleListening();
   ++state.sessionPlay;state.position=engine.getCurrentTime();state.loading=false;state.playing=false;updatePlayback();
 });
-function readSaved(key, fallback) { try { const result=JSON.parse(localStorage.getItem(key)); return result ?? fallback; } catch { return fallback; } }
+function readSaved(key, fallback, session=false) {
+  try { return JSON.parse((session ? sessionStorage : localStorage).getItem(key)) ?? fallback; }
+  catch { return fallback; }
+}
+function writeSaved(key, value, session=false) {
+  try { (session ? sessionStorage : localStorage).setItem(key,JSON.stringify(value)); } catch {}
+}
 const preferencesKey='openmusic:preferences';
 const defaultVolume=.65;
 const savedPreferences=readSaved(preferencesKey,{});
@@ -658,7 +665,7 @@ function selectListeningProfile(user) {
   const id=user?.id ?? null;
   if(id===listeningAccount)return;
   listeningAccount=id;
-  listeningProfile={};
+  listeningProfile=user ? {} : {history:readSaved(guestHistoryKey, {}, true)};
   listeningRequests=Promise.resolve();
   discoveryRotation=null;
   homeRadioRequest?.controller.abort();
@@ -704,7 +711,9 @@ function saveListen(track) {
   const entry=accountTrack(track);
   if(!entry)return;
   if(!state.user){
-    updateListening({history:recordListening(listeningProfile.history || {},entry)});
+    const history=recordListening(listeningProfile.history || {},entry);
+    writeSaved(guestHistoryKey,history,true);
+    updateListening({history});
     return;
   }
   const epoch=state.authEpoch, body={id:crypto.randomUUID(),track:entry};
@@ -757,14 +766,28 @@ async function loadHomeRadio() {
     }
     return;
   }
-  if(discoveryRotation===null){
-    const key='openmusic-discovery-rotation:'+(state.user ? 'account-'+state.user.id : 'guest');
+  const guest=!state.user;
+  const scope=guest ? 'guest' : 'account-'+state.user.id;
+  const cacheKey='openmusic-home-recommendations:v1:'+scope;
+  const day=Math.floor(Date.now()/86400000);
+  if(discoveryRotation?.day!==day){
+    const key='openmusic-discovery-rotation:'+scope;
     const saved=readSaved(key,0);
-    discoveryRotation=Number.isSafeInteger(saved) && saved>=0 ? saved : 0;
-    try { localStorage.setItem(key,JSON.stringify((discoveryRotation+1)%Number.MAX_SAFE_INTEGER)); } catch {}
+    const value=saved?.value ?? saved;
+    const rotation=Number.isSafeInteger(value) && value>=0 ? value : 0;
+    const advance=Number.isInteger(saved?.day) && saved.day<day ? 1 : 0;
+    discoveryRotation={day,value:(rotation+advance)%Number.MAX_SAFE_INTEGER};
+    writeSaved(key,discoveryRotation);
   }
-  const seeds=discoverySeeds(candidates,discoveryRotation);
+  const seeds=discoverySeeds(candidates,discoveryRotation.value);
   const key=seeds.map(track=>track.video_id).join(',');
+  if(!homeRadio && !homeRadioRequest){
+    const saved=readSaved(cacheKey,null,guest);
+    if(validHomeRadioCache(saved)){
+      homeRadio=buildHomeRadio(saved,history);
+      renderHomeRecommendations();
+    }
+  }
   if(homeRadioRequest?.key===key)return;
   homeRadioRequest?.controller.abort();
   homeRadioRequest=null;
@@ -784,17 +807,35 @@ async function loadHomeRadio() {
     if(signal.aborted)return;
   }
   const items=[...new Map(interleave(batches).map(item=>[item.video_id,item])).values()];
-  const seedIds=new Set(seeds.map(track=>track.video_id));
   if(!items.length && homeRadio){
     // The recommendation endpoint also returns an empty list when upstream is unavailable.
     homeRadioRequest=null;
     return;
   }
-  const {artistCandidates,artists,albums}=await loadHomeDiscovery(items,seeds,signal);
+  const {artistCandidates,artists,albums,ok}=await loadHomeDiscovery(items,seeds,signal);
   if(signal.aborted || homeRadioRequest!==request)return;
 
+  const result={key,seeds,items,artistCandidates,artists,albums};
+  homeRadio=buildHomeRadio(result,listeningProfile.history);
+  if(items.length && ok)writeSaved(cacheKey,result,guest);
+  homeRadioRequest=null;
+  renderHomeRecommendations();
+}
+function validHomeRadioCache(saved) {
+  const validTrack=item=>typeof item?.video_id==='string' && typeof item.title==='string';
+  const validArtist=item=>typeof item?.name==='string';
+  return typeof saved?.key==='string'
+    && Array.isArray(saved.seeds) && saved.seeds.every(validTrack)
+    && Array.isArray(saved.items) && saved.items.length>0 && saved.items.every(validTrack)
+    && Array.isArray(saved.artistCandidates) && saved.artistCandidates.every(validArtist)
+    && Array.isArray(saved.artists) && saved.artists.every(validArtist)
+    && Array.isArray(saved.albums) && saved.albums.every(album=>typeof album?.id==='string'
+      && typeof album.title==='string' && Array.isArray(album.tracks) && album.tracks.every(validTrack));
+}
+function buildHomeRadio({key,seeds,items,artistCandidates,artists,albums},history) {
+  const seedIds=new Set(seeds.map(track=>track.video_id));
   const trackIds=items.map(registerTrack).filter(id=>!seedIds.has(tracks[id].video_id));
-  const radio={key,seeds,history:listeningProfile.history,trackIds,artists:new Map(),albums:new Map()};
+  const radio={key,seeds,history,trackIds,artists:new Map(),albums:new Map()};
   const byId=new Map(artists.map(artist=>[artist.browse_id,artist]));
   const byName=new Map(artists.map(artist=>[artistKey(artist.name),artist]));
   for(const credit of artistCandidates){
@@ -806,9 +847,7 @@ async function loadHomeRadio() {
   for(const {id,title,cover_link,artist_credits,tracks:albumTracks} of albums){
     radio.albums.set(id,{id,title,cover:cover_link || placeholderArt,artist_credits,tracks:albumTracks.map(registerTrack)});
   }
-  homeRadio=radio;
-  homeRadioRequest=null;
-  renderHomeRecommendations();
+  return radio;
 }
 async function loadHomeDiscovery(items, seeds, signal) {
   const excluded=heardArtists(rankListening(listeningProfile.history || {}),seeds);
@@ -816,9 +855,9 @@ async function loadHomeDiscovery(items, seeds, signal) {
   const knownNames=new Set(credits.filter(credit=>credit.browse_id).map(credit=>artistKey(credit.name)));
   const artistCandidates=credits.filter(credit=>credit.browse_id || !knownNames.has(artistKey(credit.name))).slice(0,12);
   const albumIds=[...new Set(items.flatMap(item=>item.album?.id?[item.album.id]:[]))].slice(0,12);
-  const {artists,albums}=artistCandidates.length||albumIds.length
-    ? await discoverMusic(artistCandidates,albumIds,signal) : {artists:[],albums:[]};
-  return {artistCandidates,artists,albums};
+  const discovery=artistCandidates.length||albumIds.length
+    ? await discoverMusic(artistCandidates,albumIds,signal) : {artists:[],albums:[],ok:true};
+  return {artistCandidates,...discovery};
 }
 function discardUpcomingRadio() {
   const before=state.queue.slice(0,state.queuePosition+1);

@@ -27,7 +27,7 @@ const release={...sameArtist.album,cover_link:r1.cover_link,artist_credits:sameA
 async function scenario(run, {recommend, discover, user=null, likes=[]}) {
   const page=await browser.newPage({viewport:{width:1440,height:900}});
   page.setDefaultTimeout(6000);
-  const calls=[],errors=[];
+  const calls=[],discoveryCalls=[],errors=[];
   const account={user,likes};
   const listening=new Map();
   page.on('pageerror',error=>errors.push(error.message));
@@ -87,6 +87,7 @@ async function scenario(run, {recommend, discover, user=null, likes=[]}) {
     }
     if(path.endsWith('/discovery')){
       const {artists,album_ids}=request.postDataJSON();
+      discoveryCalls.push({artists,album_ids});
       if(discover){
         const json=await discover({artists,album_ids});
         await route.fulfill({json}).catch(()=>{});
@@ -120,7 +121,7 @@ async function scenario(run, {recommend, discover, user=null, likes=[]}) {
   )===JSON.stringify(titles),songs.map(song=>song.title));
   try {
     await page.goto(origin);
-    await run({page,account,calls,nav,quickPlay,nowPlaying,stopped,media,queue,repeat,openQueue,close,repeatButton,next,waitQueue});
+    await run({page,account,calls,discoveryCalls,nav,quickPlay,nowPlaying,stopped,media,queue,repeat,openQueue,close,repeatButton,next,waitQueue});
     assert.deepEqual(errors,[]);
   } finally {
     await page.close();
@@ -134,7 +135,7 @@ try {
   let releaseTracks,releaseDiscovery;
   const delayedTracks=new Promise(resolve=>{releaseTracks=resolve;});
   const delayedDiscovery=new Promise(resolve=>{releaseDiscovery=resolve;});
-  await scenario(async ({page,quickPlay,nowPlaying})=>{
+  await scenario(async ({page,calls,discoveryCalls,quickPlay,nowPlaying,close})=>{
     const snapshot=()=>page.locator('#home-radio').evaluate(home=>[
       [...home.querySelectorAll('#home-tracks .track-title')].map(el=>el.textContent),
       [...home.querySelectorAll('.artist-card strong')].map(el=>el.textContent),
@@ -143,6 +144,16 @@ try {
     await page.getByRole('button',{name:release.title,exact:true}).waitFor();
     const previous=[[r1.title],[r1.artist],[release.title]];
     assert.deepEqual(await snapshot(),previous);
+    await page.reload();
+    await page.getByRole('button',{name:release.title,exact:true}).waitFor();
+    assert.deepEqual(await snapshot(),previous);
+    assert.deepEqual(calls,[seed(b,true)]);
+    assert.equal(discoveryCalls.length,1);
+    assert.equal(await page.locator('#home-radio [role=status]').count(),0);
+    await page.getByRole('button',{name:release.title,exact:true}).click();
+    await page.getByRole('dialog').getByRole('button',{name:r2.title,exact:true}).waitFor();
+    assert.equal(discoveryCalls.length,1);
+    await close();
     await quickPlay(a);
     await nowPlaying(a);
     const tracksRequested=page.waitForRequest(request=>request.url().endsWith('/recommendations')
@@ -175,6 +186,41 @@ try {
       return {artists,albums:album_ids.map(id=>id===release.id?release:newRelease)};
     }
   });
+
+  const rotatingLikes=[a,b,manual,found].map(song=>({...song,source:'youtube',source_id:song.video_id}));
+  await scenario(async ({page,calls,discoveryCalls})=>{
+    const album=page.getByRole('button',{name:release.title,exact:true});
+    await album.waitFor();
+    const before=calls.slice();
+    assert.deepEqual(before,[a,b,manual].map(song=>seed(song,true)));
+    await page.reload();
+    await album.waitFor();
+    assert.deepEqual(calls,before);
+    assert.equal(discoveryCalls.length,1);
+
+    await page.clock.setFixedTime(new Date(Date.now()+86400000));
+    const refreshed=page.waitForResponse(response=>response.url().endsWith('/discovery'));
+    await page.reload();
+    await album.waitFor();
+    await refreshed;
+    assert.deepEqual(calls.slice(before.length),[b,manual,found].map(song=>seed(song,true)));
+  },{user:{id:4,name:'Listener'},likes:rotatingLikes,recommend:()=>[sameArtist]});
+
+  await scenario(async ({page,calls,discoveryCalls,quickPlay,nowPlaying,stopped,media})=>{
+    await quickPlay(b);
+    await nowPlaying(b);
+    await media('advance',65);
+    await media('finish');
+    await stopped();
+    const album=page.getByRole('button',{name:release.title,exact:true});
+    await album.waitFor();
+    const before=calls.slice();
+    assert(before.some(call=>call.video_id===b.video_id && call.expanded));
+    await page.reload();
+    await album.waitFor();
+    assert.deepEqual(calls,before);
+    assert.equal(discoveryCalls.length,1);
+  },{recommend:({expanded})=>expanded?[sameArtist]:[]});
 
   await scenario(async ({page,calls,quickPlay,nowPlaying,stopped,media,openQueue,close,waitQueue})=>{
     async function openSettings() {
