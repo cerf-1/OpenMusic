@@ -177,6 +177,7 @@ html:has(> body.has-fullscreen){scrollbar-gutter:stable}
 @media(max-width:720px){
  html:has(> body.has-fullscreen){scrollbar-gutter:auto}
  .now-playing-info{margin-left:5px}
+ .player,.listening-room.fullscreen-player{touch-action:pan-y pinch-zoom}
  .has-fullscreen > .player{visibility:hidden;pointer-events:none}
  .listening-room.fullscreen-player{inset:0;border-radius:0;overscroll-behavior:contain}
  .listening-room .fullscreen-header {

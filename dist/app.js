@@ -1024,9 +1024,9 @@ function seek(seconds) {
   fullscreenLayout?.karaoke.seek(state.position);
   updatePosition();
 }
-function nextTrack(direction=1, automatic=false) {
+function nextTrack(direction=1, automatic=false, {restartCurrent=true}={}) {
   if(state.current===null)return;
-  if(direction<0 && state.position>3){
+  if(direction<0 && restartCurrent && state.position>3){
     confirmRadioTrack(state.current);
     seek(0);
     activeListen=null;
@@ -1260,7 +1260,8 @@ function setPlayerTrackOptions(open, restoreFocus=false) {
   playerTrackOptionsButton.setAttribute('aria-expanded',String(open));
   if(restoreFocus)playerTrackOptionsButton.focus();
 }
-window.matchMedia('(max-width: 720px)').addEventListener('change',()=>{
+const mobilePlayerLayout=window.matchMedia('(max-width: 720px)');
+mobilePlayerLayout.addEventListener('change',()=>{
   setPlayerTrackOptions(false);
   closeFullscreenTrackOptions();
 });
@@ -1570,6 +1571,91 @@ document.addEventListener('click',event=>{
     }
   }else if(event.target.hasAttribute('data-backdrop'))closeOverlay();
 });
+const reducePlayerMotion=window.matchMedia('(prefers-reduced-motion: reduce)');
+let playerSwipe=null;
+let playerSwipeAnimations=[];
+function swipeTrackFrame(swipe, offset) {
+  return {translate:`${offset}px`,opacity:1-.32*Math.abs(offset)/swipe.travel};
+}
+function setPlayerSwipeOffset(swipe, offset) {
+  if(offset===swipe.offset)return;
+  for(const animation of playerSwipeAnimations)animation.cancel();
+  playerSwipeAnimations=[];
+  swipe.offset=offset;
+  const {translate,opacity}=swipeTrackFrame(swipe,offset);
+  for(const part of swipe.parts){
+    part.style.translate=offset?translate:'';
+    part.style.opacity=offset?opacity:'';
+  }
+}
+function settlePlayerSwipe(swipe, changedTrack=false) {
+  if(!swipe?.offset)return;
+  const frame=swipeTrackFrame(swipe,swipe.offset);
+  for(const part of swipe.parts){
+    part.style.removeProperty('translate');
+    part.style.removeProperty('opacity');
+  }
+  if(reducePlayerMotion.matches || !mobilePlayerLayout.matches)return;
+  playerSwipeAnimations=swipe.parts.map(part=>part.animate(
+    [frame,{translate:'0px',opacity:1}],
+    {duration:changedTrack?260:180,easing:'cubic-bezier(.22,.75,.25,1)'},
+  ));
+}
+function cancelPlayerSwipe() {
+  settlePlayerSwipe(playerSwipe);
+  playerSwipe=null;
+}
+document.addEventListener('touchstart',event=>{
+  cancelPlayerSwipe();
+  if(!mobilePlayerLayout.matches || event.touches.length!==1 ||
+    event.target.closest('input[type="range"],.track-options-panel'))return;
+  const surface=event.target.closest('.player,.listening-room');
+  if(!surface)return;
+  const fullscreen=surface.classList.contains('listening-room');
+  const parts=[...surface.querySelectorAll(fullscreen?'.listening-stage,.listening-track-copy':'.now-playing')];
+  const {identifier,clientX,clientY}=event.touches[0];
+  playerSwipe={identifier,clientX,clientY,parts,travel:fullscreen?72:22,offset:0};
+},{passive:true});
+document.addEventListener('touchmove',event=>{
+  const swipe=playerSwipe;
+  if(!swipe || reducePlayerMotion.matches || !mobilePlayerLayout.matches)return;
+  const touch=event.touches[0];
+  if(touch?.identifier!==swipe.identifier)return;
+  const dx=touch.clientX-swipe.clientX;
+  const dy=touch.clientY-swipe.clientY;
+  const distance=Math.abs(dx);
+  if(distance<8 || distance<1.5*Math.abs(dy)){
+    setPlayerSwipeOffset(swipe,0);
+    return;
+  }
+  const offset=swipe.travel*(1-Math.exp(-(distance-8)/70));
+  setPlayerSwipeOffset(swipe,Math.sign(dx)*offset);
+},{passive:true});
+document.addEventListener('touchcancel',cancelPlayerSwipe,{passive:true});
+mobilePlayerLayout.addEventListener('change',cancelPlayerSwipe);
+reducePlayerMotion.addEventListener('change',()=>{
+  if(!reducePlayerMotion.matches)return;
+  cancelPlayerSwipe();
+  for(const animation of playerSwipeAnimations)animation.cancel();
+  playerSwipeAnimations=[];
+});
+document.addEventListener('touchend',event=>{
+  const swipe=playerSwipe;
+  if(!swipe)return;
+  playerSwipe=null;
+  const touch=Array.from(event.changedTouches).find(touch=>touch.identifier===swipe.identifier);
+  const previousTrack=state.current;
+  const previousPosition=state.queuePosition;
+  if(touch && mobilePlayerLayout.matches){
+    const dx=touch.clientX-swipe.clientX;
+    const dy=touch.clientY-swipe.clientY;
+    if(Math.abs(dx)>=48 && Math.abs(dx)>=1.5*Math.abs(dy)){
+      if(event.cancelable)event.preventDefault();
+      nextTrack(dx>0?1:-1,false,{restartCurrent:false});
+    }
+  }
+  settlePlayerSwipe(swipe,state.current!==previousTrack || state.queuePosition!==previousPosition);
+},{passive:false});
 const progressInput=document.querySelector('#progress');
 let scrubPointer=null;
 function finishScrub() {
