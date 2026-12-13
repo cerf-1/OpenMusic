@@ -89,21 +89,48 @@
   .sidebar { bottom: 142px; }
 }
 @media (max-width: 720px) {
-  .player { border-radius: 24px!important; padding-bottom: 16px; overflow: visible; }
+  .player {
+    --player-radius: 24px;
+    border-radius: var(--player-radius)!important;
+    padding-bottom: 16px;
+    overflow: visible;
+  }
   .player::before { border-radius: inherit; }
   /* This wrapper must stay static: the mobile timeline is anchored to .player. */
-  .player > .playback { position: static; border-radius: inherit; }
+  .player > .playback { position: static; z-index: auto; }
   .player .transport { position: relative; z-index: 1; }
   .player .timeline {
+    --rail-radius: calc(var(--player-radius) - 1px);
+    --rail-center-radius: calc(var(--rail-radius) - 1px);
+    --thumb-size: 6px;
+    --played: 0;
+    --thumb-x: calc(var(--thumb-size) / 2 + (100cqw - var(--thumb-size)) * var(--played));
+    --corner-x: max(0px, var(--rail-radius) - min(var(--thumb-x), 100cqw - var(--thumb-x)));
+    /* Normalize the horizontal distance to the corner center and follow the circular rail. */
+    --corner-ratio: tan(atan2(var(--corner-x), var(--rail-center-radius)));
+    --thumb-drop: calc(var(--rail-center-radius) * (1 - sqrt(1 - var(--corner-ratio) * var(--corner-ratio))));
     --scrub-shade: #ffffff19;
+    container-type: inline-size;
     inset: 0;
     align-items: flex-start;
     margin: 0;
-    border-radius: inherit;
+    border-radius: var(--rail-radius);
     pointer-events: none;
-    background:
-      linear-gradient(90deg, #c2c2c2 var(--played, 0%), #ffffff24 var(--played, 0%)) top / 100% 2px no-repeat,
-      linear-gradient(var(--scrub-shade), var(--scrub-shade)) left / var(--played, 0%) 100% no-repeat;
+    background: linear-gradient(var(--scrub-shade), var(--scrub-shade)) left / calc(var(--played) * 100%) 100% no-repeat;
+  }
+  .player .timeline::before, .player .timeline::after {
+    content: '';
+    position: absolute;
+    inset: 0 0 auto;
+    height: var(--rail-radius);
+    border: 2px solid #ffffff24;
+    border-bottom: 0;
+    border-radius: var(--rail-radius) var(--rail-radius) 0 0;
+    clip-path: inset(0 0 7px);
+  }
+  .player .timeline::after {
+    border-color: #c2c2c2;
+    clip-path: inset(0 calc(100% - var(--thumb-x)) 7px);
   }
   .player .timeline:has(#progress[data-scrubbing]) { --scrub-shade: #ffffff30; }
   .player #progress {
@@ -118,15 +145,16 @@
   .player #progress::-webkit-slider-runnable-track { height: 100%; background: transparent; }
   .player #progress::-moz-range-track { height: 100%; background: transparent; }
   .player #progress::-webkit-slider-thumb {
-    width: 6px;
-    height: 6px;
+    width: var(--thumb-size);
+    height: var(--thumb-size);
     margin-top: -2px;
+    transform: translateY(var(--thumb-drop));
     box-shadow: none;
   }
   .player #progress::-moz-range-thumb {
-    width: 6px;
-    height: 6px;
-    transform: translateY(-10px);
+    width: var(--thumb-size);
+    height: var(--thumb-size);
+    transform: translateY(calc(var(--thumb-drop) - 10px));
     box-shadow: none;
   }
   .player #progress:focus-visible { outline-offset: -2px; }
