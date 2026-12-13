@@ -6,6 +6,7 @@ import os
 import signal
 import re
 import time
+from collections import OrderedDict
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -181,9 +182,40 @@ class SearchRequest(BaseModel):
         return self
 
 
+SEARCH_CACHE_SIZE = 256
+SEARCH_CACHE_TTL = 15 * 60
+EMPTY_SEARCH_CACHE_TTL = 30
+search_cache = OrderedDict()
+pending_searches = {}
+
+
+async def fetch_search_page(query, page, key):
+    try:
+        kind, result = await asyncio.to_thread(run_resolve, query, None, page=page)
+        if kind == 'ok':
+            ttl = SEARCH_CACHE_TTL if result['items'] else EMPTY_SEARCH_CACHE_TTL
+            search_cache[key] = (time.monotonic() + ttl, result)
+            if len(search_cache) > SEARCH_CACHE_SIZE:
+                search_cache.popitem(last=False)
+        return kind, result
+    finally:
+        pending_searches.pop(key, None)
+
+
 @app.post('/api/v1/search')
 async def search_endpoint(body: SearchRequest):
-    kind, result = await asyncio.to_thread(run_resolve, body.query, None, page=body.page)
+    key = (' '.join(body.query.lower().split()), body.page)
+    cached = search_cache.pop(key, None)
+    if cached is not None and cached[0] > time.monotonic():
+        search_cache[key] = cached
+        return JSONResponse(cached[1], headers={'Cache-Control': 'no-store'})
+
+    pending = pending_searches.get(key)
+    if pending is None:
+        pending = asyncio.create_task(fetch_search_page(body.query, body.page, key))
+        pending_searches[key] = pending
+    # A cancelled waiter must not interrupt a search shared with other requests.
+    kind, result = await asyncio.shield(pending)
     if kind == 'ok':
         return JSONResponse(result, headers={'Cache-Control': 'no-store'})
     code, message = result

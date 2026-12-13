@@ -52,6 +52,7 @@ const icon = name => `<svg viewBox="0 0 24 24" aria-hidden="true">${paths[name] 
 function hydrateIcons(root=document) { root.querySelectorAll('[data-icon]').forEach(el => el.innerHTML=icon(el.dataset.icon)); }
 const esc = value => String(value).replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const tracks = [];
+const tracksByVideoId = new Map();
 const placeholderArt = './assets/hero.png';
 let station = null, homeRadio = null, homeRadioRequest = null;
 let listeningProfile = {};
@@ -524,17 +525,19 @@ async function loadArtistTracks() {
   finally {if(artistController===controller){artistController=null;button.disabled=false;}}
 }
 const searchCache = new Map();
+const searchCacheSize = 64;
 const queryKey = query => query.trim().replace(/\s+/g, ' ').toLocaleLowerCase();
 function searchCover(url) {
   return url?.replace(/^(https:\/\/i\.ytimg\.com\/vi\/[A-Za-z0-9_-]{11}\/)hqdefault\.jpg$/, '$1mqdefault.jpg');
 }
 function registerTrack(item) {
-  let track=tracks.find(t=>t.video_id===item.video_id);
+  let track=tracksByVideoId.get(item.video_id);
   if(!track){
     track={id:tracks.length,video_id:item.video_id,title:item.title,artist:item.artist || '',
       album:'YouTube',cover:searchCover(item.cover_link || item.cover) || `https://i.ytimg.com/vi/${encodeURIComponent(item.video_id)}/mqdefault.jpg`,
       duration:item.duration_seconds || 0};
     tracks.push(track);
+    tracksByVideoId.set(item.video_id,track);
   }
   const credits=artistCredits(item);
   if(credits.length && (item.artist_credits?.length || item.artists?.length || item.artist_browse_id || !track.artist_credits?.length)){
@@ -547,15 +550,20 @@ function registerTrack(item) {
   return track.id;
 }
 async function loadSearchResults(query, page, signal) {
-  const key=queryKey(query);
-  const cached=searchCache.get(key)?.get(page);
-  if(cached)return cached;
+  const key=JSON.stringify([query.trim().replace(/\s+/g,' ').toLowerCase(),page]);
+  const cached=searchCache.get(key);
+  if(cached && cached.expiresAt>performance.now()){
+    searchCache.delete(key);
+    searchCache.set(key,cached);
+    return cached;
+  }
   const data=await searchTracks({query,page},signal);
   if(signal.aborted)throw signal.reason;
   const ids=data.items.map(registerTrack);
-  if(!searchCache.has(key))searchCache.set(key,new Map());
-  const entry={ids,has_more:data.has_more};
-  searchCache.get(key).set(page,entry);
+  const entry={ids,has_more:data.has_more,expiresAt:performance.now()+(ids.length ? 60_000 : 10_000)};
+  searchCache.delete(key);
+  searchCache.set(key,entry);
+  if(searchCache.size>searchCacheSize)searchCache.delete(searchCache.keys().next().value);
   return entry;
 }
 const quickPanel=document.querySelector('#quick-search');

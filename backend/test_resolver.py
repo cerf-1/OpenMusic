@@ -1,3 +1,7 @@
+import asyncio
+from collections import OrderedDict
+from types import SimpleNamespace
+
 import pytest
 from fastapi.testclient import TestClient
 import app
@@ -67,6 +71,7 @@ def test_search_window_is_flat_and_bounded(monkeypatch):
 
 
 def test_search_api_validation_and_empty_page(monkeypatch):
+    monkeypatch.setattr(app, 'search_cache', OrderedDict())
     client = TestClient(app.app)
     for data in [{}, {'query':' '}, {'query':'song','page':0}, {'query':'song','page':101}, {'query':'song','page':True}, {'query':'song','page':'2'}, {'query':'song','extra':1}]:
         assert client.post('/api/v1/search', json=data).status_code == 422
@@ -78,6 +83,73 @@ def test_search_api_validation_and_empty_page(monkeypatch):
     response = client.post('/api/v1/search', json={'query':' song ', 'page':3})
     assert response.json() == {'items': [], 'page': 3, 'has_more': False}
     assert calls == [('song', None, {'page':3})]
+
+
+def test_search_caches_metadata_by_query_and_page(monkeypatch):
+    clock = SimpleNamespace(now=0)
+    monkeypatch.setattr(app, 'time', SimpleNamespace(monotonic=lambda: clock.now))
+    monkeypatch.setattr(app, 'search_cache', OrderedDict())
+    monkeypatch.setattr(app, 'SEARCH_CACHE_SIZE', 2)
+    item = {'video_id': 'abcdefghijk', 'title': 'Track', 'artist': 'Artist'}
+    calls = []
+
+    def fake(query, video_id, *, page):
+        calls.append(page)
+        if page == 4 and calls.count(page) == 1:
+            return 'error', ('RESOLVE_TIMEOUT', 'The request timed out.')
+        return 'ok', {'items': [item] if page == 1 else [], 'page': page, 'has_more': page == 1}
+
+    monkeypatch.setattr(app, 'run_resolve', fake)
+    with TestClient(app.app) as client:
+        def find(query='Track Artist', page=1):
+            return client.post('/api/v1/search', json={'query': query, 'page': page})
+
+        assert find().json() == {'items': [item], 'page': 1, 'has_more': True}
+        assert find(page=2).json()['items'] == []
+        assert find('  track   ARTIST ').json()['items'] == [item]
+        assert find(page=3).json()['page'] == 3
+        assert find().json()['items'] == [item]
+        assert calls == [1, 2, 3]
+        assert find(page=2).status_code == 200  # Least recently used page was evicted.
+        clock.now = app.EMPTY_SEARCH_CACHE_TTL
+        assert find(page=2).status_code == 200
+        assert find().json()['items'] == [item]
+        clock.now = app.SEARCH_CACHE_TTL
+        assert find().json()['items'] == [item]
+        assert find(page=4).status_code == 504
+        assert find(page=4).status_code == 200
+        assert calls == [1, 2, 3, 2, 2, 1, 4, 4]
+
+
+def test_simultaneous_searches_share_work_after_cancellation(monkeypatch):
+    monkeypatch.setattr(app, 'search_cache', OrderedDict())
+    monkeypatch.setattr(app, 'pending_searches', {})
+
+    async def check():
+        started = asyncio.Event()
+        release = asyncio.Event()
+        calls = []
+        result = {'items': [], 'page': 1, 'has_more': False}
+
+        async def fake(worker, query, video_id, *, page):
+            calls.append((query, page))
+            started.set()
+            await release.wait()
+            return 'ok', result
+
+        monkeypatch.setattr(app.asyncio, 'to_thread', fake)
+        first = asyncio.create_task(app.search_endpoint(app.SearchRequest(query='Track')))
+        await started.wait()
+        second = asyncio.create_task(app.search_endpoint(app.SearchRequest(query='track')))
+        first.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await first
+        release.set()
+        assert (await second).body == app.JSONResponse(result).body
+        assert calls == [('Track', 1)]
+        assert not app.pending_searches
+
+    asyncio.run(check())
 
 
 def test_music_search_preserves_artists_and_square_cover():
