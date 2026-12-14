@@ -1,7 +1,8 @@
 """Resolve a YouTube Music search to validated direct media URLs."""
 import math
+from functools import partial
 import re
-from urllib.parse import quote, urlsplit
+from urllib.parse import parse_qs, quote, urlsplit
 
 ID = re.compile(r'^[A-Za-z0-9_-]{11}$')
 
@@ -178,26 +179,55 @@ def register_music_search(ydl):
 PAGE_SIZE = 10
 
 
-def search(query, page=1):
+def search_video_id(query):
+    try:
+        url = urlsplit(query)
+        if url.scheme not in ('http', 'https') or url.username or url.password:
+            return None
+        if url.hostname == 'youtu.be':
+            candidate = url.path.removeprefix('/')
+        elif url.hostname in ('music.youtube.com', 'www.youtube.com', 'youtube.com', 'm.youtube.com') and url.path == '/watch':
+            candidate = parse_qs(url.query).get('v', [''])[0]
+        else:
+            return None
+    except ValueError:
+        return None
+    return candidate if ID.fullmatch(candidate) else None
+
+
+def search_video_metadata(video_id):
+    from requests import Session, RequestException
+    from ytmusicapi import YTMusic
+    from ytmusicapi.exceptions import YTMusicError
+
+    try:
+        with Session() as session:
+            session.request = partial(session.request, timeout=5)
+            response = YTMusic(requests_session=session).get_song(video_id)
+    except (RequestException, YTMusicError, ValueError):
+        raise ResolveError('SEARCH_FAILED', 'Search failed. Try again.') from None
+
+    details = response.get('videoDetails') or {}
+    if details.get('videoId') != video_id:
+        return None
+    duration = details.get('lengthSeconds')
+    return {'id': video_id, 'title': details.get('title'), 'artist': details.get('author'),
+            'duration': int(duration) if isinstance(duration, str) and re.fullmatch(r'[0-9]{1,10}', duration) else None,
+            'thumbnails': (details.get('thumbnail') or {}).get('thumbnails')}
+
+
+def search(query, page=1, mode='songs'):
     """Fetch only a bounded flat metadata window, never resolve audio here.
 
     yt-dlp may traverse preceding upstream pages for an offset; it stops after
     this window plus one lookahead item, rather than enumerating all results.
     """
-    import yt_dlp
-    from yt_dlp.utils import DownloadError
-    start = (page - 1) * PAGE_SIZE + 1
-    options = {'quiet': True, 'no_warnings': True, 'skip_download': True,
-               'socket_timeout': 10, 'logger': SafeLogger(),
-               'extract_flat': 'in_playlist', 'lazy_playlist': True,
-               'playliststart': start, 'playlistend': start + PAGE_SIZE}
-    try:
-        with yt_dlp.YoutubeDL(options) as ydl:
-            register_music_search(ydl)
-            result = ydl.extract_info('https://music.youtube.com/search?q=' + quote(query, safe='') + '#songs', download=False)
-            entries = list((result or {}).get('entries') or [])
-    except DownloadError:
-        raise ResolveError('SEARCH_FAILED', 'Search failed. Try again.') from None
+    video_id = search_video_id(query)
+    if video_id:
+        entry = search_video_metadata(video_id) if page == 1 else None
+        entries = [entry] if entry else []
+    else:
+        entries = search_music_entries(query, page, mode)
     items = []
     for entry in entries[:PAGE_SIZE]:
         if not isinstance(entry, dict) or not ID.fullmatch(str(entry.get('id', ''))):
@@ -219,3 +249,21 @@ def search(query, page=1):
             if entry.get(key):
                 items[-1][key] = entry[key]
     return {'items': items, 'page': page, 'has_more': page < 100 and len(entries) > PAGE_SIZE}
+
+
+def search_music_entries(query, page, mode):
+    import yt_dlp
+    from yt_dlp.utils import DownloadError
+    start = (page - 1) * PAGE_SIZE + 1
+    options = {'quiet': True, 'no_warnings': True, 'skip_download': True,
+               'socket_timeout': 10, 'logger': SafeLogger(),
+               'extract_flat': 'in_playlist', 'lazy_playlist': True,
+               'playliststart': start, 'playlistend': start + PAGE_SIZE}
+    try:
+        with yt_dlp.YoutubeDL(options) as ydl:
+            register_music_search(ydl)
+            url = f'https://music.youtube.com/search?q={quote(query, safe="")}#{mode}'
+            result = ydl.extract_info(url, download=False)
+            return list((result or {}).get('entries') or [])
+    except DownloadError:
+        raise ResolveError('SEARCH_FAILED', 'Search failed. Try again.') from None

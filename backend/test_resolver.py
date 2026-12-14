@@ -42,7 +42,8 @@ def test_validation_and_errors(monkeypatch):
     assert response.status_code == 200
 
 
-def test_search_window_is_flat_and_bounded(monkeypatch):
+@pytest.mark.parametrize('mode', ['songs', 'videos'])
+def test_search_window_is_flat_and_bounded(monkeypatch, mode):
     import sys
     import types
     from resolver import search
@@ -60,12 +61,12 @@ def test_search_window_is_flat_and_bounded(monkeypatch):
             return {'entries': [{'id': f'{i:011d}', 'title': f'Song {i}', 'duration': 120} for i in range(11)]}
     monkeypatch.setitem(sys.modules, 'yt_dlp', types.SimpleNamespace(YoutubeDL=FakeYDL))
     monkeypatch.setitem(sys.modules, 'yt_dlp.utils', types.SimpleNamespace(DownloadError=RuntimeError))
-    result = search('song & artist', 2)
+    result = search('song & artist', 2, mode)
     assert len(result['items']) == 10 and result['has_more'] is True
     assert result['items'][0]['cover_link'] == 'https://i.ytimg.com/vi/00000000000/mqdefault.jpg'
     assert len(calls) == 1  # No per-track requests or stream extraction.
     url, options = calls[0]
-    assert 'song%20%26%20artist' in url
+    assert url == f'https://music.youtube.com/search?q=song%20%26%20artist#{mode}'
     assert options['playliststart'] == 11 and options['playlistend'] == 21
     assert options['lazy_playlist'] and options['extract_flat'] == 'in_playlist'
 
@@ -73,7 +74,7 @@ def test_search_window_is_flat_and_bounded(monkeypatch):
 def test_search_api_validation_and_empty_page(monkeypatch):
     monkeypatch.setattr(app, 'search_cache', OrderedDict())
     client = TestClient(app.app)
-    for data in [{}, {'query':' '}, {'query':'song','page':0}, {'query':'song','page':101}, {'query':'song','page':True}, {'query':'song','page':'2'}, {'query':'song','extra':1}]:
+    for data in [{}, {'query':' '}, {'query':'song','page':0}, {'query':'song','page':101}, {'query':'song','page':True}, {'query':'song','page':'2'}, {'query':'song','extra':1}, {'query':'song','mode':'all'}]:
         assert client.post('/api/v1/search', json=data).status_code == 422
     calls = []
     def fake(query, video_id, **kwargs):
@@ -82,7 +83,57 @@ def test_search_api_validation_and_empty_page(monkeypatch):
     monkeypatch.setattr(app, 'run_resolve', fake)
     response = client.post('/api/v1/search', json={'query':' song ', 'page':3})
     assert response.json() == {'items': [], 'page': 3, 'has_more': False}
-    assert calls == [('song', None, {'page':3})]
+    assert calls == [('song', None, {'page':3, 'search_mode':'songs'})]
+
+
+def test_cache_partitions_modes_and_preserves_case_sensitive_video_ids(monkeypatch):
+    monkeypatch.setattr(app, 'search_cache', OrderedDict())
+    calls = []
+
+    def fake(query, video_id, *, page, search_mode):
+        calls.append((query, search_mode))
+        return 'ok', {'items': [], 'page': page, 'has_more': False}
+
+    monkeypatch.setattr(app, 'run_resolve', fake)
+    with TestClient(app.app) as client:
+        for query, mode in [
+            ('Face', 'songs'), ('face', 'videos'), ('FACE', 'songs'), ('Face', 'videos'),
+            ('https://music.youtube.com/watch?v=-x-x21HeWdk&si=example', 'songs'),
+            ('https://youtu.be/-x-x21HeWdk', 'videos'),
+            ('https://youtu.be/-x-x21hewdk', 'videos'),
+        ]:
+            assert client.post('/api/v1/search', json={'query': query, 'mode': mode}).status_code == 200
+    assert calls == [
+        ('Face', 'songs'), ('face', 'videos'),
+        ('https://music.youtube.com/watch?v=-x-x21HeWdk&si=example', 'songs'),
+        ('https://youtu.be/-x-x21hewdk', 'videos'),
+    ]
+
+
+def test_search_watch_link_uses_exact_metadata_without_text_search(monkeypatch):
+    import ytmusicapi
+    from resolver import search, search_video_id
+
+    video_id = '-x-x21HeWdk'
+    query = f'https://music.youtube.com/watch?v={video_id}&si=example&drli=1'
+    calls = []
+
+    def get_song(self, candidate):
+        calls.append(candidate)
+        return {
+            'videoDetails': {'videoId': candidate, 'title': 'Track', 'author': 'Artist', 'lengthSeconds': '120'},
+            'streamingData': {'adaptiveFormats': [{'url': URL}]},
+        }
+
+    monkeypatch.setattr(ytmusicapi.YTMusic, 'get_song', get_song)
+    assert search(query, mode='videos') == {'page': 1, 'has_more': False, 'items': [{
+        'video_id': video_id, 'title': 'Track', 'artist': 'Artist', 'duration_seconds': 120,
+        'cover_link': f'https://i.ytimg.com/vi/{video_id}/mqdefault.jpg', 'artist_browse_id': None,
+    }]}
+    assert search(query, page=2)['items'] == []
+    assert calls == [video_id]
+    assert search_video_id(f'https://music.youtube.com.example/watch?v={video_id}') is None
+    assert search_video_id(f'https://music.youtube.com@other.example/watch?v={video_id}') is None
 
 
 def test_search_caches_metadata_by_query_and_page(monkeypatch):
@@ -93,7 +144,7 @@ def test_search_caches_metadata_by_query_and_page(monkeypatch):
     item = {'video_id': 'abcdefghijk', 'title': 'Track', 'artist': 'Artist'}
     calls = []
 
-    def fake(query, video_id, *, page):
+    def fake(query, video_id, *, page, search_mode):
         calls.append(page)
         if page == 4 and calls.count(page) == 1:
             return 'error', ('RESOLVE_TIMEOUT', 'The request timed out.')
@@ -131,7 +182,7 @@ def test_simultaneous_searches_share_work_after_cancellation(monkeypatch):
         calls = []
         result = {'items': [], 'page': 1, 'has_more': False}
 
-        async def fake(worker, query, video_id, *, page):
+        async def fake(worker, query, video_id, *, page, search_mode):
             calls.append((query, page))
             started.set()
             await release.wait()

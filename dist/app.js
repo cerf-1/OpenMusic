@@ -89,6 +89,7 @@ const savedPreferences=readSaved(preferencesKey,{});
 const preferences={
   autoplay:savedPreferences.autoplay!==false,
   visualEffects:savedPreferences.visualEffects!==false,
+  searchMode:savedPreferences.searchMode==='videos'?'videos':'songs',
   volume:Number.isFinite(savedPreferences.volume) && savedPreferences.volume>=0 && savedPreferences.volume<=1
     ? savedPreferences.volume : defaultVolume,
   previousVolume:Number.isFinite(savedPreferences.previousVolume) && savedPreferences.previousVolume>0 && savedPreferences.previousVolume<=1
@@ -397,6 +398,16 @@ function settingsContent() {
         <input id="settings-autoplay" class="settings-switch" type="checkbox" role="switch" aria-labelledby="settings-autoplay-label" aria-describedby="settings-autoplay-description" ${preferences.autoplay?'checked':''} />
       </label>
     </section>
+    <section class="settings-group" aria-labelledby="settings-search-title">
+      <h2 id="settings-search-title">Search</h2>
+      <label class="settings-row" for="settings-search-mode">
+        <span><span id="settings-search-mode-label">Result type</span><small id="settings-search-mode-description">Choose what the search bar finds in YouTube Music.</small></span>
+        <select id="settings-search-mode" class="settings-select" aria-labelledby="settings-search-mode-label" aria-describedby="settings-search-mode-description">
+          <option value="songs" ${preferences.searchMode==='songs'?'selected':''}>Songs</option>
+          <option value="videos" ${preferences.searchMode==='videos'?'selected':''}>Videos</option>
+        </select>
+      </label>
+    </section>
     <section class="settings-group" aria-labelledby="settings-appearance-title">
       <h2 id="settings-appearance-title">Appearance</h2>
       <label class="settings-row" for="settings-visual-effects">
@@ -577,15 +588,16 @@ function registerTrack(item) {
   if(item.album)track.album=item.album.title;
   return track.id;
 }
-async function loadSearchResults(query, page, signal) {
-  const key=JSON.stringify([query.trim().replace(/\s+/g,' ').toLowerCase(),page]);
+async function loadSearchResults(query, page, signal, mode='songs') {
+  const normalizedQuery=/^https?:\/\//i.test(query) ? query : queryKey(query);
+  const key=JSON.stringify([mode,normalizedQuery,page]);
   const cached=searchCache.get(key);
   if(cached && cached.expiresAt>performance.now()){
     searchCache.delete(key);
     searchCache.set(key,cached);
     return cached;
   }
-  const data=await searchTracks({query,page},signal);
+  const data=await searchTracks({query,page,mode},signal);
   if(signal.aborted)throw signal.reason;
   const ids=data.items.map(registerTrack);
   const entry={ids,has_more:data.has_more,expiresAt:performance.now()+(ids.length ? 60_000 : 10_000)};
@@ -629,7 +641,7 @@ function renderQuickResults(ids, message, page=1, hasMore=false) {
   quickResults.scrollTop=0;
 }
 function showQuickCatalog(entry, page) {
-  renderQuickResults(entry.ids,entry.ids.length ? `YouTube results · Page ${page}` : 'No tracks found. Try another song or artist.',page,entry.has_more);
+  renderQuickResults(entry.ids,entry.ids.length ? `YouTube Music results · Page ${page}` : 'No tracks found. Try another query or paste a YouTube link.',page,entry.has_more);
 }
 function refreshQuickSearch() {
   closeQuickSearch();
@@ -646,7 +658,7 @@ async function runQuickSearch(page) {
   if(page===1)renderQuickResults([],'Searching…');
   else quickStatus.textContent='Searching…';
   try {
-    const entry=await loadSearchResults(query,page,controller.signal);
+    const entry=await loadSearchResults(query,page,controller.signal,preferences.searchMode);
     if(quickRequest!==controller)return;
     showQuickCatalog(entry,page);
   } catch {
@@ -1759,7 +1771,7 @@ for(const type of ['pointerup','pointercancel']){
 window.addEventListener('blur',finishScrub);
 document.addEventListener('input',event=>{const el=event.target;if(el.id==='library-search'){library.query=el.value;refreshLibrary({announce:true});}if(el.id==='progress'||el.id==='full-progress')seek(Number(el.value));if(el.id==='volume'||el.id==='full-volume')setVolume(Number(el.value));});
 content.addEventListener('change',event=>{
-  const {id,checked}=event.target;
+  const {id,checked,value}=event.target;
   if(id==='settings-autoplay'){
     preferences.autoplay=checked;
     if(!checked){
@@ -1770,6 +1782,8 @@ content.addEventListener('change',event=>{
   }else if(id==='settings-visual-effects'){
     preferences.visualEffects=checked;
     applyVisualEffects();
+  }else if(id==='settings-search-mode'){
+    preferences.searchMode=value==='videos'?'videos':'songs';
   }else return;
   savePreferences();
 });

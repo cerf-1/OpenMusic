@@ -15,13 +15,13 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi import HTTPException
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 import pymysql
 import settings
 from accounts import router as accounts_router
 from library import router as library_router
 from pydantic import BaseModel, ConfigDict, model_validator, Field
-from resolver import resolve, search, ResolveError
+from resolver import resolve, search, search_video_id, ResolveError
 from artists import get_artist
 from lyrics import get_timed_lyrics
 from recommendations import ALBUM_ID, LIMIT, get_discovery, get_recommendations
@@ -96,7 +96,7 @@ async def invalid_request(request: Request, exc: RequestValidationError):
 
 
 def worker(conn, query, video_id, page=None, artist_request=None, recommendation_request=None,
-           discovery_request=None, lyrics_video_id=None):
+           discovery_request=None, lyrics_video_id=None, search_mode='songs'):
     if os.name == 'posix':
         os.setsid()
     try:
@@ -109,7 +109,7 @@ def worker(conn, query, video_id, page=None, artist_request=None, recommendation
         elif artist_request is not None:
             result = get_artist(**artist_request)
         elif page is not None:
-            result = search(query, page)
+            result = search(query, page, search_mode)
         else:
             result = resolve(query, video_id)
         conn.send(('ok', result))
@@ -125,11 +125,11 @@ def worker(conn, query, video_id, page=None, artist_request=None, recommendation
 
 
 def run_resolve(query, video_id, timeout=30, page=None, artist_request=None, recommendation_request=None,
-                discovery_request=None, lyrics_video_id=None):
+                discovery_request=None, lyrics_video_id=None, search_mode='songs'):
     ctx = multiprocessing.get_context('spawn')
     parent, child = ctx.Pipe(duplex=False)
     process = ctx.Process(target=worker, args=(child, query, video_id, page, artist_request,
-                                              recommendation_request, discovery_request, lyrics_video_id))
+                                              recommendation_request, discovery_request, lyrics_video_id, search_mode))
     start = time.monotonic()
     try:
         process.start()
@@ -173,6 +173,7 @@ class SearchRequest(BaseModel):
     model_config = ConfigDict(extra='forbid', strict=True)
     query: str
     page: int = Field(default=1, ge=1, le=100)
+    mode: Literal['songs', 'videos'] = 'songs'
 
     @model_validator(mode='after')
     def validate_query(self):
@@ -189,9 +190,9 @@ search_cache = OrderedDict()
 pending_searches = {}
 
 
-async def fetch_search_page(query, page, key):
+async def fetch_search_page(query, page, mode, key):
     try:
-        kind, result = await asyncio.to_thread(run_resolve, query, None, page=page)
+        kind, result = await asyncio.to_thread(run_resolve, query, None, page=page, search_mode=mode)
         if kind == 'ok':
             ttl = SEARCH_CACHE_TTL if result['items'] else EMPTY_SEARCH_CACHE_TTL
             search_cache[key] = (time.monotonic() + ttl, result)
@@ -204,7 +205,8 @@ async def fetch_search_page(query, page, key):
 
 @app.post('/api/v1/search')
 async def search_endpoint(body: SearchRequest):
-    key = (' '.join(body.query.lower().split()), body.page)
+    video_id = search_video_id(body.query)
+    key = ('video', video_id, body.page) if video_id else (body.mode, ' '.join(body.query.lower().split()), body.page)
     cached = search_cache.pop(key, None)
     if cached is not None and cached[0] > time.monotonic():
         search_cache[key] = cached
@@ -212,7 +214,7 @@ async def search_endpoint(body: SearchRequest):
 
     pending = pending_searches.get(key)
     if pending is None:
-        pending = asyncio.create_task(fetch_search_page(body.query, body.page, key))
+        pending = asyncio.create_task(fetch_search_page(body.query, body.page, body.mode, key))
         pending_searches[key] = pending
     # A cancelled waiter must not interrupt a search shared with other requests.
     kind, result = await asyncio.shield(pending)

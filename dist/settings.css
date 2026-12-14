@@ -93,6 +93,18 @@
   font-weight: 400;
   line-height: 1.5;
 }
+.settings-select {
+  flex: 0 0 auto;
+  min-height: 36px;
+  padding: 0 8px;
+  border: 1px solid var(--muted);
+  border-radius: 7px;
+  color: var(--ink);
+  background: var(--paper);
+  color-scheme: dark;
+  font: inherit;
+  cursor: pointer;
+}
 .settings-switch {
   appearance: none;
   flex: 0 0 auto;
@@ -120,7 +132,7 @@
   color: var(--paper);
 }
 .settings-switch:checked::before { transform: translateX(18px); }
-.settings-row input:focus-visible {
+.settings-row :is(input, select):focus-visible {
   outline: 2px solid currentColor;
   outline-offset: 3px;
 }
