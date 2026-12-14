@@ -43,11 +43,11 @@ curl -X POST http://127.0.0.1:8000/api/v1/resolve -H 'Content-Type: application/
 ### Постраничный поиск
 
 `POST /api/v1/search` принимает `{"query":"Daft Punk", "page":1, "mode":"videos"}` (страницы 1–100).
-Необязательный `mode` выбирает раздел YouTube Music: `songs` по умолчанию или `videos`.
+Необязательный `mode` выбирает раздел YouTube Music: `songs` по умолчанию, `videos`, `artists` или `albums`. В поиске можно переключаться между треками, исполнителями и альбомами.
 В веб-приложении выбор доступен в **Settings → Search → Result type** и хранится в браузере.
 В `query` также можно передать ссылку `music.youtube.com/watch`, `youtube.com/watch` или `youtu.be`.
 По ссылке запрашиваются метаданные конкретного видео. Результат появляется только на первой
-странице и не зависит от режима поиска.
+странице в режимах `songs` и `videos`.
 Ответ: `{items:[{video_id,title,artist,duration_seconds,cover_link}],page,has_more}`.
 Страница содержит до 10 записей; один дополнительный элемент нужен для `has_more`.
 Поиск использует flat metadata и lazy playlist, без получения аудио каждого трека.

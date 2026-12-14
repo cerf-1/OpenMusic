@@ -94,7 +94,7 @@
   padding: 0 12px;
   flex: 0 1 232px;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: 999px;
   color: #bcb4c1;
   background: #19171b;
 }

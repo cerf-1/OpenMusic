@@ -148,6 +148,7 @@ button.profile-avatar:hover, .user-profile:hover .profile-avatar { background: #
 .quick-search button:focus-visible, #quick-search-clear:focus-visible { outline: 2px solid #c4c4c4; outline-offset: -2px; }
 
 #quick-search-status { margin: 12px 15px 8px; color: #b9b9b9; font-size: 12px; font-weight: 650; }
+#quick-search-status:empty { display: none; }
 #quick-search-results {
   max-height: min(332px, max(72px, calc(100dvh - 160px)));
   padding: 0 7px 7px;
@@ -201,3 +202,14 @@ button.profile-avatar:hover, .user-profile:hover .profile-avatar { background: #
   #quick-search-form kbd { display: none; }
   #quick-search-clear { right: 3px; width: 30px; }
 }
+
+.quick-search-tabs { display: flex; gap: 6px; padding: 2px 8px 8px; }
+.quick-search-tabs button { padding: 6px 12px; border-radius: 999px; background: #ffffff10; font-size: 12px; }
+.quick-search-tabs button[aria-pressed="true"] { background: #f2f2f2; color: #171717; }
+.quick-search-catalog { display: flex; align-items: center; gap: 11px; width: 100%; padding: 6px 8px; border-radius: 9px; text-align: left; }
+.quick-search-catalog:hover { background: #ffffff0e; }
+.quick-search-catalog img { flex: 0 0 40px; width: 40px; height: 40px; border-radius: 5px; object-fit: cover; background: #333; }
+.quick-search-catalog img.artist-image { border-radius: 50%; }
+.quick-search-catalog span { flex: 1; min-width: 0; }
+.quick-search-catalog strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
+.quick-search-catalog small { display: block; overflow: hidden; margin-top: 2px; color: #b9b9b9; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }

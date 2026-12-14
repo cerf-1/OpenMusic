@@ -234,3 +234,30 @@ def test_music_search_artist_without_profile_link():
     renderer = {'flexColumns': [{}, {'musicResponsiveListItemFlexColumnRenderer': {'text': {'runs': [
         {'text': 'Ruben Dunn'}, {'text': ' • '}, {'text': 'Instant Crush'}, {'text': ' • '}, {'text': '2:48'}]}}}]}
     assert music_search_metadata(renderer)['artist'] == 'Ruben Dunn'
+
+
+def test_catalog_search_validates_results_and_paginates(monkeypatch):
+    import ytmusicapi
+    from resolver import search
+    artist_id = 'UC' + 'a' * 22
+    album_id = 'MPRE' + 'b' * 10
+    calls = []
+
+    class FakeMusic:
+        def __init__(self, **kwargs):
+            pass
+        def search(self, query, filter, limit):
+            calls.append((query, filter, limit))
+            if filter == 'artists':
+                return [{'browseId': artist_id, 'artist': 'Artist', 'thumbnails': []}] * 11
+            return [{'browseId': album_id, 'title': 'Album', 'artists': [{'name': 'Artist', 'id': artist_id}], 'thumbnails': []},
+                    {'browseId': 'invalid', 'title': 'Invalid'}]
+
+    monkeypatch.setattr(ytmusicapi, 'YTMusic', FakeMusic)
+    artists = search('query', mode='artists')
+    assert len(artists['items']) == 10 and artists['has_more']
+    assert artists['items'][0]['id'] == artist_id
+    albums = search('query', mode='albums')
+    assert albums['items'] == [{'id': album_id, 'title': 'Album', 'cover_link': None,
+                                 'artist_credits': [{'name': 'Artist', 'browse_id': artist_id}]}]
+    assert calls == [('query', 'artists', 11), ('query', 'albums', 11)]

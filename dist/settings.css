@@ -93,18 +93,44 @@
   font-weight: 400;
   line-height: 1.5;
 }
-.settings-select {
-  flex: 0 0 auto;
-  min-height: 36px;
-  padding: 0 8px;
-  border: 1px solid var(--muted);
-  border-radius: 7px;
-  color: var(--ink);
-  background: var(--paper);
-  color-scheme: dark;
-  font: inherit;
+.settings-mode-menu { position: relative; flex: 0 0 auto; }
+.settings-mode-menu summary {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 9px 10px;
+  border-radius: 8px;
   cursor: pointer;
+  list-style: none;
 }
+.settings-mode-menu summary::-webkit-details-marker { display: none; }
+.settings-mode-menu summary::after {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border-right: 1px solid currentColor;
+  border-bottom: 1px solid currentColor;
+  transform: rotate(45deg) translateY(-2px);
+}
+.settings-mode-menu summary:hover { background: #ffffff0d; }
+.settings-mode-menu summary:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.settings-mode-options {
+  position: absolute;
+  z-index: 5;
+  right: 0;
+  top: calc(100% + 4px);
+  min-width: 110px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--paper);
+  box-shadow: 0 8px 24px #0006;
+}
+.settings-mode-options label { display: block; position: relative; cursor: pointer; }
+.settings-mode-options input { position: absolute; opacity: 0; }
+.settings-mode-options span { display: block; padding: 8px 10px; border-radius: 8px; }
+.settings-mode-options label:hover span, .settings-mode-options input:focus-visible + span { background: #ffffff12; }
+.settings-mode-options input:checked + span { background: #ffffff1a; }
 .settings-switch {
   appearance: none;
   flex: 0 0 auto;

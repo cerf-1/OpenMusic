@@ -400,13 +400,16 @@ function settingsContent() {
     </section>
     <section class="settings-group" aria-labelledby="settings-search-title">
       <h2 id="settings-search-title">Search</h2>
-      <label class="settings-row" for="settings-search-mode">
+      <div class="settings-row">
         <span><span id="settings-search-mode-label">Result type</span><small id="settings-search-mode-description">Choose what the search bar finds in YouTube Music.</small></span>
-        <select id="settings-search-mode" class="settings-select" aria-labelledby="settings-search-mode-label" aria-describedby="settings-search-mode-description">
-          <option value="songs" ${preferences.searchMode==='songs'?'selected':''}>Songs</option>
-          <option value="videos" ${preferences.searchMode==='videos'?'selected':''}>Videos</option>
-        </select>
-      </label>
+        <details class="settings-mode-menu">
+          <summary aria-labelledby="settings-search-mode-label settings-mode-value" aria-describedby="settings-search-mode-description"><span id="settings-mode-value">${preferences.searchMode==='videos'?'Videos':'Songs'}</span></summary>
+          <div class="settings-mode-options">
+            <label><input type="radio" name="settings-search-mode" value="songs" ${preferences.searchMode==='songs'?'checked':''} /> <span>Songs</span></label>
+            <label><input type="radio" name="settings-search-mode" value="videos" ${preferences.searchMode==='videos'?'checked':''} /> <span>Videos</span></label>
+          </div>
+        </details>
+      </div>
     </section>
     <section class="settings-group" aria-labelledby="settings-appearance-title">
       <h2 id="settings-appearance-title">Appearance</h2>
@@ -599,8 +602,10 @@ async function loadSearchResults(query, page, signal, mode='songs') {
   }
   const data=await searchTracks({query,page,mode},signal);
   if(signal.aborted)throw signal.reason;
-  const ids=data.items.map(registerTrack);
-  const entry={ids,has_more:data.has_more,expiresAt:performance.now()+(ids.length ? 60_000 : 10_000)};
+  const catalog=mode==='artists'||mode==='albums';
+  const ids=catalog ? [] : data.items.map(registerTrack);
+  const items=catalog ? data.items : [];
+  const entry={ids,items,has_more:data.has_more,expiresAt:performance.now()+((ids.length || items.length) ? 60_000 : 10_000)};
   searchCache.delete(key);
   searchCache.set(key,entry);
   if(searchCache.size>searchCacheSize)searchCache.delete(searchCache.keys().next().value);
@@ -612,7 +617,7 @@ const quickInput=document.querySelector('#quick-search-input');
 const quickClear=document.querySelector('#quick-search-clear');
 const quickStatus=document.querySelector('#quick-search-status');
 const quickResults=document.querySelector('#quick-search-results');
-let quickRequest=null, quickIds=[], quickPage=1;
+let quickRequest=null, quickIds=[], quickPage=1, quickType='tracks', quickCatalog=[];
 
 function cancelQuickSearch() {
   quickRequest?.abort();
@@ -630,18 +635,22 @@ function openQuickSearch() {
   if(state.view!=='home')navigate('home');
   quickInput.focus({preventScroll:true});
 }
-function renderQuickResults(ids, message, page=1, hasMore=false) {
+function renderQuickResults(ids, message, page=1, hasMore=false, items=[]) {
   quickIds=ids;
+  quickCatalog=items;
   quickPage=page;
   quickStatus.textContent=message;
-  quickResults.innerHTML=ids.map(id=>{
+  const tabs=`<nav class="quick-search-tabs" aria-label="Search result type">${[['tracks','Tracks'],['artists','Artists'],['albums','Albums']].map(([type,label])=>`<button type="button" data-quick-type="${type}" aria-pressed="${quickType===type}">${label}</button>`).join('')}</nav>`;
+  const catalog=items.map((item,index)=>`<button type="button" class="quick-search-catalog" data-quick-catalog="${index}"><img class="${quickType==='artists'?'artist-image':''}" src="${esc(item.cover_link || placeholderArt)}" alt="" /><span><strong>${esc(item.title)}</strong><small>${quickType==='artists'?'Artist':`Album${item.artist_credits?.length?' · '+esc(item.artist_credits.map(a=>a.name).join(', ')):''}`}</small></span></button>`).join('');
+  quickResults.innerHTML=tabs+catalog+ids.map(id=>{
     const t=tracks[id];
     return `<div class="quick-search-track"><img src="${esc(t.cover || placeholderArt)}" alt="" loading="lazy" /><div><button type="button" class="quick-search-play" data-quick-track="${id}" aria-label="Play ${esc(t.title)} by ${esc(artistLabel(t) || 'YouTube')}"><strong>${esc(t.title)}</strong></button><small class="artist-byline">${artistLinks(t,'YouTube')}</small></div><button type="button" class="icon-button" data-action="track-menu" data-id="${id}" aria-label="Track options ${esc(t.title)}" aria-expanded="false">${icon('dots')}</button></div>`;
   }).join('')+(page>1 || hasMore ? `<nav class="quick-search-pages" aria-label="Quick search result pages"><button type="button" data-quick-page="${page-1}" ${page===1?'disabled':''}>← Previous</button><button type="button" data-quick-page="${page+1}" ${hasMore?'':'disabled'}>Next →</button></nav>`:'');
   quickResults.scrollTop=0;
 }
 function showQuickCatalog(entry, page) {
-  renderQuickResults(entry.ids,entry.ids.length ? `YouTube Music results · Page ${page}` : 'No tracks found. Try another query or paste a YouTube link.',page,entry.has_more);
+  const found=entry.ids.length || entry.items?.length;
+  renderQuickResults(entry.ids,found ? '' : `No ${quickType} found. Try another query.`,page,entry.has_more,entry.items || []);
 }
 function refreshQuickSearch() {
   closeQuickSearch();
@@ -658,7 +667,7 @@ async function runQuickSearch(page) {
   if(page===1)renderQuickResults([],'Searching…');
   else quickStatus.textContent='Searching…';
   try {
-    const entry=await loadSearchResults(query,page,controller.signal,preferences.searchMode);
+    const entry=await loadSearchResults(query,page,controller.signal,quickType==='tracks'?preferences.searchMode:quickType);
     if(quickRequest!==controller)return;
     showQuickCatalog(entry,page);
   } catch {
@@ -683,6 +692,16 @@ quickClear.addEventListener('click',()=>{
 });
 quickForm.addEventListener('submit',event=>{event.preventDefault();runQuickSearch(1);});
 quickResults.addEventListener('click',event=>{
+  const type=event.target.closest('[data-quick-type]')?.dataset.quickType;
+  if(type){if(type!==quickType){cancelQuickSearch();quickType=type;runQuickSearch(1);}return;}
+  const catalogButton=event.target.closest('[data-quick-catalog]');
+  if(catalogButton){
+    const item=quickCatalog[Number(catalogButton.dataset.quickCatalog)];
+    if(!item)return;
+    if(quickType==='artists')openArtist(item.title,item.id);
+    else openRadioAlbum({id:item.id,title:item.title,cover:item.cover_link || placeholderArt,artist_credits:item.artist_credits || [],tracks:[]});
+    return;
+  }
   if(event.target.closest('.artist-link,[data-action="track-menu"],.row-track-options'))return;
   const track=event.target.closest('.quick-search-track')?.querySelector('[data-quick-track]');
   const page=Number(event.target.closest('[data-quick-page]')?.dataset.quickPage);
@@ -1770,6 +1789,10 @@ for(const type of ['pointerup','pointercancel']){
 }
 window.addEventListener('blur',finishScrub);
 document.addEventListener('input',event=>{const el=event.target;if(el.id==='library-search'){library.query=el.value;refreshLibrary({announce:true});}if(el.id==='progress'||el.id==='full-progress')seek(Number(el.value));if(el.id==='volume'||el.id==='full-volume')setVolume(Number(el.value));});
+document.addEventListener('click',event=>{
+  const menu=content.querySelector('.settings-mode-menu[open]');
+  if(menu&&!menu.contains(event.target))menu.open=false;
+});
 content.addEventListener('change',event=>{
   const {id,checked,value}=event.target;
   if(id==='settings-autoplay'){
@@ -1782,13 +1805,15 @@ content.addEventListener('change',event=>{
   }else if(id==='settings-visual-effects'){
     preferences.visualEffects=checked;
     applyVisualEffects();
-  }else if(id==='settings-search-mode'){
+  }else if(event.target.name==='settings-search-mode'){
     preferences.searchMode=value==='videos'?'videos':'songs';
+    content.querySelector('#settings-mode-value').textContent=preferences.searchMode==='videos'?'Videos':'Songs';
+    event.target.closest('details').open=false;
   }else return;
   savePreferences();
 });
 document.addEventListener('submit',event=>{if(event.target.id!=='playlist-form')return;event.preventDefault();createPlaylist(event.target);});
-document.addEventListener('keydown',event=>{if(shareDialog.open||handleAccountMenuKey(event))return;const editable=['INPUT','TEXTAREA','SELECT'].includes(event.target.tagName);if(event.key==='Escape'){if(closeRowTrackOptions(true)){event.preventDefault();return;}if(!playerTrackOptions.hidden){setPlayerTrackOptions(false,true);event.preventDefault();return;}if(closeFullscreenTrackOptions(true)){event.preventDefault();return;}if(!quickPanel.hidden || quickForm.contains(event.target)){event.preventDefault();closeQuickSearch(true);return;}if(state.overlay)closeOverlay();else if(state.view==='artist')backFromArtist();}if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='k'){if(!state.overlay){event.preventDefault();openQuickSearch();}return;}if(event.code==='Space'&&!editable&&!['BUTTON','A'].includes(event.target.tagName)){event.preventDefault();togglePlay();}if(event.altKey&&!editable&&event.key==='ArrowRight'){event.preventDefault();nextTrack();}if(event.altKey&&!editable&&event.key==='ArrowLeft'){event.preventDefault();nextTrack(-1);}if(event.key==='Tab'&&state.overlay){const scope=state.overlay.type==='fullscreen'?document:overlayRoot;const els=[...scope.querySelectorAll(state.overlay.type==='fullscreen'?'.listening-room button,.listening-room input,.listening-room a,.player button,.player input,.player a':'button,input,a,[tabindex="0"]')].filter(el=>!el.disabled&&el.getClientRects().length&&getComputedStyle(el).visibility!=='hidden');if(!els.length)return;const first=els[0],last=els[els.length-1];if(event.shiftKey&&document.activeElement===first){event.preventDefault();last.focus();}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first.focus();}}});
+document.addEventListener('keydown',event=>{if(event.key==='Escape'){const menu=content.querySelector('.settings-mode-menu[open]');if(menu){menu.open=false;menu.querySelector('summary').focus();return;}}if(shareDialog.open||handleAccountMenuKey(event))return;const editable=['INPUT','TEXTAREA','SELECT'].includes(event.target.tagName);if(event.key==='Escape'){if(closeRowTrackOptions(true)){event.preventDefault();return;}if(!playerTrackOptions.hidden){setPlayerTrackOptions(false,true);event.preventDefault();return;}if(closeFullscreenTrackOptions(true)){event.preventDefault();return;}if(!quickPanel.hidden || quickForm.contains(event.target)){event.preventDefault();closeQuickSearch(true);return;}if(state.overlay)closeOverlay();else if(state.view==='artist')backFromArtist();}if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='k'){if(!state.overlay){event.preventDefault();openQuickSearch();}return;}if(event.code==='Space'&&!editable&&!['BUTTON','A'].includes(event.target.tagName)){event.preventDefault();togglePlay();}if(event.altKey&&!editable&&event.key==='ArrowRight'){event.preventDefault();nextTrack();}if(event.altKey&&!editable&&event.key==='ArrowLeft'){event.preventDefault();nextTrack(-1);}if(event.key==='Tab'&&state.overlay){const scope=state.overlay.type==='fullscreen'?document:overlayRoot;const els=[...scope.querySelectorAll(state.overlay.type==='fullscreen'?'.listening-room button,.listening-room input,.listening-room a,.player button,.player input,.player a':'button,input,a,[tabindex="0"]')].filter(el=>!el.disabled&&el.getClientRects().length&&getComputedStyle(el).visibility!=='hidden');if(!els.length)return;const first=els[0],last=els[els.length-1];if(event.shiftKey&&document.activeElement===first){event.preventDefault();last.focus();}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first.focus();}}});
 setInterval(()=>{if(state.playing){sampleListening();state.position=engine.getCurrentTime();updatePosition();}},250);
 window.addEventListener('pagehide',()=>{sampleListening();++state.sessionPlay;state.loading=false;if(state.playing)state.position=engine.getCurrentTime();engine.pause();state.playing=false;updatePlayback();});
 applyVisualEffects();

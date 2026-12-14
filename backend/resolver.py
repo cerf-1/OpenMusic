@@ -222,6 +222,8 @@ def search(query, page=1, mode='songs'):
     yt-dlp may traverse preceding upstream pages for an offset; it stops after
     this window plus one lookahead item, rather than enumerating all results.
     """
+    if mode in ('artists', 'albums'):
+        return search_catalog(query, page, mode)
     video_id = search_video_id(query)
     if video_id:
         entry = search_video_metadata(video_id) if page == 1 else None
@@ -249,6 +251,41 @@ def search(query, page=1, mode='songs'):
             if entry.get(key):
                 items[-1][key] = entry[key]
     return {'items': items, 'page': page, 'has_more': page < 100 and len(entries) > PAGE_SIZE}
+
+
+def search_catalog(query, page, mode):
+    """Find artist profiles or releases without loading their tracks."""
+    from requests import Session
+    from ytmusicapi import YTMusic
+
+    try:
+        with Session() as session:
+            session.request = partial(session.request, timeout=5)
+            results = YTMusic(requests_session=session).search(query, filter=mode, limit=page * PAGE_SIZE + 1)
+    except Exception:
+        raise ResolveError('SEARCH_FAILED', 'Search failed. Try again.') from None
+    items = []
+    for result in results[(page - 1) * PAGE_SIZE:page * PAGE_SIZE]:
+        if not isinstance(result, dict):
+            continue
+        identifier = result.get('browseId')
+        title = result.get('artist') if mode == 'artists' else result.get('title')
+        pattern = r'UC[A-Za-z0-9_-]{22}' if mode == 'artists' else r'MPRE[A-Za-z0-9_-]{3,100}'
+        if not isinstance(identifier, str) or not re.fullmatch(pattern, identifier) or not isinstance(title, str) or not title.strip():
+            continue
+        try:
+            cover = choose_cover({'thumbnails': result.get('thumbnails')})
+        except ResolveError:
+            cover = None
+        credits = []
+        for artist in result.get('artists') or []:
+            if isinstance(artist, dict) and isinstance(artist.get('name'), str) and artist['name'].strip():
+                credit = {'name': artist['name'].strip()}
+                if re.fullmatch(r'UC[A-Za-z0-9_-]{22}', artist.get('id') or ''):
+                    credit['browse_id'] = artist['id']
+                credits.append(credit)
+        items.append({'id': identifier, 'title': title.strip(), 'cover_link': cover, 'artist_credits': credits})
+    return {'items': items, 'page': page, 'has_more': page < 100 and len(results) > page * PAGE_SIZE}
 
 
 def search_music_entries(query, page, mode):

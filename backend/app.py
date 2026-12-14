@@ -173,7 +173,7 @@ class SearchRequest(BaseModel):
     model_config = ConfigDict(extra='forbid', strict=True)
     query: str
     page: int = Field(default=1, ge=1, le=100)
-    mode: Literal['songs', 'videos'] = 'songs'
+    mode: Literal['songs', 'videos', 'artists', 'albums'] = 'songs'
 
     @model_validator(mode='after')
     def validate_query(self):
@@ -205,7 +205,7 @@ async def fetch_search_page(query, page, mode, key):
 
 @app.post('/api/v1/search')
 async def search_endpoint(body: SearchRequest):
-    video_id = search_video_id(body.query)
+    video_id = search_video_id(body.query) if body.mode in ('songs', 'videos') else None
     key = ('video', video_id, body.page) if video_id else (body.mode, ' '.join(body.query.lower().split()), body.page)
     cached = search_cache.pop(key, None)
     if cached is not None and cached[0] > time.monotonic():
