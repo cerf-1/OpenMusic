@@ -83,3 +83,8 @@
   .now-playing-info > .artist-byline { font-size: 10px; }
 }
 @media (prefers-reduced-motion:reduce) { .artist-card img { transition: none; } }
+.artist-section-tabs { display: flex; gap: 8px; margin-bottom: 22px; }
+.artist-section-tabs button { padding: 9px 16px; border-radius: 999px; background: #ffffff10; font-weight: 650; }
+.artist-section-tabs button[aria-pressed="true"] { background: #f2f2f2; color: #171717; }
+.artist-catalog { min-width: 0; }
+.artist-empty, #artist-status { color: var(--muted); font-size: 13px; }

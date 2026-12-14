@@ -22,7 +22,7 @@ from accounts import router as accounts_router
 from library import router as library_router
 from pydantic import BaseModel, ConfigDict, model_validator, Field
 from resolver import resolve, search, search_video_id, ResolveError
-from artists import get_artist
+from artists import get_artist, get_artist_catalog
 from lyrics import get_timed_lyrics
 from recommendations import ALBUM_ID, LIMIT, get_discovery, get_recommendations
 from audio_relay import register_audio, relay_audio
@@ -96,11 +96,13 @@ async def invalid_request(request: Request, exc: RequestValidationError):
 
 
 def worker(conn, query, video_id, page=None, artist_request=None, recommendation_request=None,
-           discovery_request=None, lyrics_video_id=None, search_mode='songs'):
+           discovery_request=None, lyrics_video_id=None, search_mode='songs', artist_catalog_request=None):
     if os.name == 'posix':
         os.setsid()
     try:
-        if lyrics_video_id is not None:
+        if artist_catalog_request is not None:
+            result = get_artist_catalog(**artist_catalog_request)
+        elif lyrics_video_id is not None:
             result = get_timed_lyrics(lyrics_video_id)
         elif discovery_request is not None:
             result = get_discovery(**discovery_request)
@@ -125,11 +127,11 @@ def worker(conn, query, video_id, page=None, artist_request=None, recommendation
 
 
 def run_resolve(query, video_id, timeout=30, page=None, artist_request=None, recommendation_request=None,
-                discovery_request=None, lyrics_video_id=None, search_mode='songs'):
+                discovery_request=None, lyrics_video_id=None, search_mode='songs', artist_catalog_request=None):
     ctx = multiprocessing.get_context('spawn')
     parent, child = ctx.Pipe(duplex=False)
     process = ctx.Process(target=worker, args=(child, query, video_id, page, artist_request,
-                                              recommendation_request, discovery_request, lyrics_video_id, search_mode))
+                                              recommendation_request, discovery_request, lyrics_video_id, search_mode, artist_catalog_request))
     start = time.monotonic()
     try:
         process.start()
@@ -316,6 +318,15 @@ async def artist_endpoint(body: ArtistRequest):
     code, message = result
     return error(code, message, 404 if code == 'ARTIST_NOT_FOUND' else 504 if code == 'RESOLVE_TIMEOUT' else 502)
 
+
+
+@app.post('/api/v1/artist/catalog')
+async def artist_catalog_endpoint(body: ArtistRequest):
+    kind, result = await asyncio.to_thread(run_resolve, None, None, artist_catalog_request=body.model_dump())
+    if kind == 'ok':
+        return JSONResponse(result, headers={'Cache-Control': 'no-store'})
+    code, message = result
+    return error(code, message, 404 if code == 'ARTIST_NOT_FOUND' else 504 if code == 'RESOLVE_TIMEOUT' else 502)
 
 @app.get('/api/v1/audio/{token}')
 async def audio_endpoint(token: str, request: Request):

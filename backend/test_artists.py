@@ -80,3 +80,26 @@ def test_profile_api_validation_and_errors(monkeypatch):
     for code, status in [('ARTIST_NOT_FOUND', 404), ('ARTIST_UNAVAILABLE', 502), ('RESOLVE_TIMEOUT', 504)]:
         monkeypatch.setattr(app, 'run_resolve', lambda *a, **kw: ('error', (code, 'message')))
         assert client.post('/api/v1/artist', json={'name': 'Test'}).status_code == status
+
+
+def test_artist_catalog_preserves_popular_order_and_loads_albums(monkeypatch):
+    import ytmusicapi
+    from artists import get_artist_catalog
+    album_id = 'MPRE' + 'a' * 10
+    calls = []
+    class FakeMusic:
+        def __init__(self, **kwargs): pass
+        def get_artist(self, browse_id):
+            calls.append(browse_id)
+            return {'name': 'Artist', 'songs': {'results': [
+                {'videoId': 'abcdefghijk', 'title': 'Most popular'},
+                {'videoId': 'lmnopqrstuv', 'title': 'Next'},
+            ]}, 'albums': {'browseId': BROWSE_ID, 'params': 'params', 'results': []}}
+        def get_artist_albums(self, browse_id, params, limit):
+            return [{'browseId': album_id, 'title': 'Album'}, {'browseId': album_id, 'title': 'Duplicate'}]
+    monkeypatch.setattr(ytmusicapi, 'YTMusic', FakeMusic)
+    result = get_artist_catalog('Artist', BROWSE_ID)
+    assert [item['title'] for item in result['tracks']] == ['Most popular', 'Next']
+    assert result['tracks'][0]['artist_credits'] == [{'name': 'Artist', 'browse_id': BROWSE_ID}]
+    assert [item['id'] for item in result['albums']] == [album_id]
+    assert calls == [BROWSE_ID]

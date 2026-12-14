@@ -97,3 +97,54 @@ def get_artist(name, browse_id=None):
             return parse_artist(response or {}, browse_id)
     except (DownloadError, ExtractorError):
         raise ResolveError('ARTIST_UNAVAILABLE', 'Could not load the artist profile. Try again.') from None
+
+
+def get_artist_catalog(name, browse_id=None):
+    """Use YouTube Music's ordered artist songs shelf and album catalog."""
+    from functools import partial
+    from requests import Session
+    from ytmusicapi import YTMusic
+    from recommendations import ALBUM_ID, playable_tracks, queue_item
+    from resolver import choose_cover
+
+    if not browse_id:
+        browse_id = get_artist(name)['browse_id']
+    try:
+        with Session() as session:
+            session.request = partial(session.request, timeout=5)
+            music = YTMusic(requests_session=session)
+            profile = music.get_artist(browse_id)
+            songs = (profile.get('songs') or {}).get('results') or []
+            section = profile.get('albums') or {}
+            albums = section.get('results') or []
+            if section.get('browseId') and section.get('params'):
+                try:
+                    albums = music.get_artist_albums(section['browseId'], section['params'], limit=100)
+                except Exception:
+                    pass  # The artist's visible album shelf is still useful.
+    except Exception:
+        raise ResolveError('ARTIST_UNAVAILABLE', 'Could not load the artist catalog. Try again.') from None
+
+    artist_name = profile.get('name') or name
+    tracks = []
+    for track, video_id, title in playable_tracks(songs):
+        item = queue_item(track, video_id, title)
+        if not item.get('artist_credits'):
+            item.update(artist=artist_name, artist_credits=[{'name': artist_name, 'browse_id': browse_id}])
+        tracks.append(item)
+    releases = []
+    seen = set()
+    for album in albums:
+        if not isinstance(album, dict):
+            continue
+        album_id, title = album.get('browseId'), album.get('title')
+        if not isinstance(album_id, str) or not ALBUM_ID.fullmatch(album_id) or album_id in seen or not isinstance(title, str) or not title.strip():
+            continue
+        seen.add(album_id)
+        try:
+            cover = choose_cover({'thumbnails': album.get('thumbnails')})
+        except ResolveError:
+            cover = None
+        releases.append({'id': album_id, 'title': title.strip(), 'cover_link': cover,
+                         'artist_credits': [{'name': artist_name, 'browse_id': browse_id}]})
+    return {'tracks': tracks, 'albums': releases}
