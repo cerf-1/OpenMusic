@@ -46,6 +46,7 @@ await page.route('**/api/v1/**',async route=>{
   if(path.endsWith('/auth/me')){
     return signedIn ? response({user,csrf_token:'test'}) : response({},401);
   }
+  if(path.endsWith('/auth/telegram/start'))return route.fulfill({status:204});
   if(path.endsWith('/auth/logout')){signedIn=false;return route.fulfill({status:204});}
   if(path.endsWith('/listening/import')){
     history=Object.fromEntries(request.postDataJSON().items.map(entry=>[entry.track.video_id,entry]));
@@ -176,9 +177,13 @@ try {
   await filter('All');
   assert.equal(await results.getByRole('button',{name:/Morning mix/}).count(),0);
   assert.equal(await results.getByText(song.title,{exact:true}).count(),0);
-  await results.getByRole('button',{name:'Sign in',exact:true}).click();
-  await page.getByRole('button',{name:'Sign in with Telegram',exact:true}).waitFor();
-  await close();
+  const [loginRequest]=await Promise.all([
+    page.waitForRequest(request=>new URL(request.url()).pathname==='/api/v1/auth/telegram/start'),
+    results.getByRole('button',{name:'Sign in',exact:true}).click()
+  ]);
+  assert.equal(loginRequest.isNavigationRequest(),true);
+  assert.equal(loginRequest.frame(),page.mainFrame());
+  assert.equal(await page.getByRole('dialog',{name:'Sign in'}).count(),0);
 
   for(const width of [320,390,768,1440]){
     await page.setViewportSize({width,height:844});

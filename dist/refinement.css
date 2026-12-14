@@ -515,6 +515,7 @@ a:focus-visible { outline-color: var(--accent); }
   background: transparent;
 }
 .track-options-panel .secondary-button:hover { background: #ffffff12; }
+.player-track-options .secondary-button { display: flex; width: 100%; }
 .row-track-options {
   position: fixed;
   inset: auto;
@@ -534,6 +535,55 @@ a:focus-visible { outline-color: var(--accent); }
 .row-track-options .secondary-button svg { flex-shrink: 0; }
 .row-track-options .secondary-button:focus-visible { outline-offset: -2px; }
 .row-track-options .download-status:not(:empty) { margin: 4px 12px 8px; }
+.share-dialog {
+  position: fixed;
+  inset: 0;
+  width: min(460px, calc(100% - 32px));
+  max-height: calc(100dvh - 32px);
+  margin: auto;
+  padding: 0;
+}
+.share-dialog::backdrop { background: #000a; }
+body:has(.share-dialog[open]) { overflow: hidden; }
+.share-content { padding: clamp(18px, 5vw, 26px); }
+.share-content h2 { font-size: 23px; padding-right: 38px; }
+#share-track { color: #bcbcbc; font-size: 14px; margin-top: 6px; padding-right: 30px; overflow-wrap: anywhere; }
+.share-destinations {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(62px, 1fr));
+  gap: 8px;
+  margin: 22px 0;
+}
+.share-destination {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 7px;
+  min-height: 66px;
+  border: 1px solid #ffffff24;
+  border-radius: 12px;
+  color: inherit;
+  font-size: 12px;
+  text-decoration: none;
+}
+.share-destination[hidden] { display: none; }
+.share-destination:hover { background: #ffffff12; }
+.share-destination svg, .share-link svg { width: 19px; height: 19px; }
+.share-link { display: flex; align-items: stretch; gap: 8px; }
+.share-link input {
+  width: 100%;
+  min-width: 0;
+  padding: 0 11px;
+  border: 1px solid #ffffff24;
+  border-radius: 9px;
+  background: #ffffff09;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  text-overflow: ellipsis;
+}
+.share-link .pill-button { min-height: 44px; flex-shrink: 0; white-space: nowrap; }
+#share-status { margin-top: 8px; min-height: 1.4em; color: #bcbcbc; font-size: 12px; }
 .track-row [data-action="track-menu"][aria-expanded="true"] { background: #ffffff20; }
 .download-status { color: #d3d3d3; font-size: 13px; margin: 0 0 12px; }
 .download-status:empty { margin: 0; }
@@ -599,32 +649,4 @@ button:disabled { opacity: .4; cursor: default; }
 #account-status { margin:12px 0; color:#c3c3c3; font-size:14px; }
 #account-status:empty { display:none; }
 .account-actions { display:flex; flex-wrap:wrap; gap:12px; margin:20px 0; }
-.sign-in-backdrop {
-  align-items: center;
-  padding: 20px;
-  background: rgb(0 0 0 / .62);
-  -webkit-backdrop-filter: blur(9px) grayscale(1);
-  backdrop-filter: blur(9px) grayscale(1);
-}
-.sign-in-modal {
-  display: grid;
-  place-items: center;
-  width: 340px;
-  padding: 52px 20px 30px;
-  background: #1a1a1a;
-  box-shadow: 0 16px 44px rgb(0 0 0 / .48);
-}
-.sign-in-modal .telegram-sign-in {
-  width: 271px;
-  max-width: 100%;
-  min-height: 48px;
-  gap: 8px;
-  padding: 0 14px;
-  border: 0;
-  border-radius: 999px;
-  background: var(--accent);
-  color: var(--bg);
-  font: 500 17px/1.25 system-ui, sans-serif;
-}
-.telegram-sign-in svg { width: 19px; height: 19px; flex: none; }
 button:disabled { cursor:wait; opacity:.6; }

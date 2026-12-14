@@ -11,14 +11,14 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;650;700;750;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="./style.css?v=7" />
-  <link rel="stylesheet" href="./refinement.css?v=30" />
+  <link rel="stylesheet" href="./refinement.css?v=33" />
   <link rel="stylesheet" href="./library.css?v=1" />
   <link rel="stylesheet" href="./liquid-glass.css?v=12" />
   <link rel="stylesheet" href="./fullscreen.css?v=25" />
   <link rel="stylesheet" href="./artwork-wave.css?v=2" />
-  <link rel="stylesheet" href="./quick-search.css?v=17" />
+  <link rel="stylesheet" href="./quick-search.css?v=21" />
   <link rel="stylesheet" href="./artists.css?v=10" />
-  <link rel="stylesheet" href="./settings.css?v=4" />
+  <link rel="stylesheet" href="./settings.css?v=5" />
 </head>
 <body>
   <aside class="sidebar" aria-label="Main navigation">
@@ -32,7 +32,7 @@
       <button class="collection-item" data-action="navigate" data-view="liked"><span class="collection-cover liked-cover" data-icon="heart"></span><span>Liked Songs<small id="liked-count">0 tracks</small></span></button>
       <div id="custom-playlists"></div>
     </nav>
-    <button type="button" class="user-profile" data-action="account-menu" aria-haspopup="menu" aria-expanded="false" aria-controls="account-menu">
+    <button type="button" class="user-profile" data-action="login">
       <span class="profile-avatar" aria-hidden="true">G</span>
       <span class="profile-name">Guest</span>
       <span data-icon="chevrons" aria-hidden="true"></span>
@@ -59,7 +59,7 @@
           <button type="button" class="topbar-signup" data-action="login">Sign up</button>
           <button type="button" class="topbar-login" data-action="login">Log in</button>
         </div>
-        <button type="button" class="profile-avatar" data-action="account-menu" aria-label="Guest" aria-haspopup="menu" aria-expanded="false" aria-controls="account-menu">G</button>
+        <button type="button" class="profile-avatar" data-action="login" aria-label="Guest">G</button>
       </div>
     </header>
     <div id="content" tabindex="-1"></div>
@@ -74,6 +74,7 @@
         <button type="button" class="icon-button player-track-menu" data-action="player-track-options" aria-label="Current track options" aria-expanded="false" aria-controls="player-track-options" disabled><span data-icon="dots"></span></button>
         <div class="track-options-panel player-track-options" id="player-track-options" hidden>
           <button type="button" class="secondary-button" data-action="download-current"><span data-icon="download"></span>Download MP3</button>
+          <button type="button" class="secondary-button" data-action="share-current" aria-haspopup="dialog"><span data-icon="share"></span>Share</button>
         </div>
       </div>
     </div></div>
@@ -83,10 +84,27 @@
   <nav class="mobile-nav" aria-label="Mobile navigation"><button data-action="navigate" data-view="home" class="active"><span data-icon="search"></span>Search</button><button data-action="navigate" data-view="library"><span data-icon="library"></span>Library</button></nav>
   <div id="account-menu" role="menu" aria-label="Account" hidden>
     <a href="/settings" role="menuitem" tabindex="-1" data-action="settings"><span data-icon="settings"></span>Settings</a>
-    <button type="button" class="mobile-account-login" role="menuitem" tabindex="-1" data-action="login"><span data-icon="telegram"></span>Sign in with Telegram</button>
     <button type="button" role="menuitem" tabindex="-1" data-action="logout" aria-disabled="true"><span data-icon="logout"></span>Log Out</button>
   </div>
   <div id="overlay-root"></div>
-  <script type="module" src="./app.js?v=86"></script>
+  <dialog id="share-dialog" class="modal share-dialog" aria-labelledby="share-title" aria-describedby="share-track">
+    <div class="share-content">
+      <button type="button" class="icon-button modal-close" aria-label="Close" autofocus><span data-icon="close"></span></button>
+      <h2 id="share-title">Share track</h2>
+      <p id="share-track"></p>
+      <div class="share-destinations">
+        <a class="share-destination" id="share-telegram" target="_blank" rel="noopener noreferrer"><span data-icon="telegram"></span>Telegram</a>
+        <a class="share-destination" id="share-whatsapp" target="_blank" rel="noopener noreferrer"><span data-icon="message"></span>WhatsApp</a>
+        <a class="share-destination" id="share-email"><span data-icon="mail"></span>Email</a>
+        <button type="button" class="share-destination" id="share-native" hidden><span data-icon="share"></span>More</button>
+      </div>
+      <div class="share-link">
+        <input id="share-url" type="url" aria-label="Track link" readonly />
+        <button type="button" class="pill-button primary" id="share-copy"><span data-icon="copy"></span>Copy link</button>
+      </div>
+      <p id="share-status" role="status"></p>
+    </div>
+  </dialog>
+  <script type="module" src="./app.js?v=93"></script>
 </body>
 </html>

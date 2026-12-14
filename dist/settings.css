@@ -34,10 +34,6 @@
 }
 #account-menu [aria-disabled="true"] { color: var(--muted); cursor: default; }
 #account-menu [aria-disabled="true"]:hover { background: transparent; }
-#account-menu .mobile-account-login { display: none; }
-@media (max-width: 720px) {
-  #account-menu .mobile-account-login:not([hidden]) { display: flex; }
-}
 
 .settings-page { max-width: 720px; margin: clamp(24px, 5vw, 52px) 0 48px; }
 .settings-page h1 {
