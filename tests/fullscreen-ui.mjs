@@ -7,7 +7,7 @@ try {
 const page=await browser.newPage({viewport:{width:1440,height:1000}});
 const playlist={id:'eafc1000-403b-400a-8bae-97f38b32ac23',name:'Test playlist',tracks:[]};
 const errors=[];page.on('pageerror',e=>errors.push(e.message));
-const first={video_id:'Abcdefghijk',title:'First song',artist:'First Artist',duration_seconds:180,cover_link:'/assets/hero.png'};
+const first={video_id:'Abcdefghijk',title:`First song ${'LongTitle'.repeat(12)}`,artist:'First Artist '.repeat(12).trim(),duration_seconds:180,cover_link:'/assets/hero.png'};
 const second={...first,video_id:'Lmnopqrstuv',title:'Second song',artist:'Second Artist'};
 await page.route('**/api/v1/**',route=>{
   const path=new URL(route.request().url()).pathname;
@@ -36,11 +36,23 @@ await page.locator('.mini-art-button').click();
 await page.locator('.listening-room').waitFor();
 const particles=page.locator('.fullscreen-particles');
 await page.waitForFunction(()=>document.querySelector('.fullscreen-particles')?.width>300);
+const checkMetadataOverflow=()=>page.evaluate(()=>{
+ const room=document.querySelector('.listening-room');
+ const truncated=['#full-title','#full-artist'].every(selector=>{
+  const element=document.querySelector(selector);
+  const style=getComputedStyle(element);
+  return style.textOverflow==='ellipsis' && style.whiteSpace==='nowrap'
+    && element.scrollWidth>element.clientWidth;
+ });
+ return {truncated,verticalOverflow:room.scrollHeight>room.clientHeight};
+});
+assert.deepEqual(await checkMetadataOverflow(),{truncated:true,verticalOverflow:false});
 const desktop=await metrics();
 if(process.env.UI_SCREENSHOT_DIR)await page.screenshot({path:`${process.env.UI_SCREENSHOT_DIR}/fullscreen-desktop.png`});
 for(const [width,height] of [[390,844],[320,568],[430,932],[720,540]]){
  await page.setViewportSize({width,height});
  await page.waitForTimeout(100);
+ assert.deepEqual(await checkMetadataOverflow(),{truncated:true,verticalOverflow:false});
  assert.deepEqual(await metrics(),desktop);
  const geometry=await page.evaluate(()=>{
  const rect=s=>{const r=document.querySelector(s).getBoundingClientRect();return {x:r.x,y:r.y,right:r.right,bottom:r.bottom,width:r.width}};
