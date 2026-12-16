@@ -1,9 +1,8 @@
 """Local API. Each resolve runs in a disposable process with a hard deadline."""
 import asyncio
 import logging
-import multiprocessing
-import os
-import signal
+import json
+import subprocess
 import re
 import time
 from collections import OrderedDict
@@ -21,40 +20,53 @@ import settings
 from accounts import router as accounts_router
 from library import router as library_router
 from pydantic import BaseModel, ConfigDict, model_validator, Field
-from resolver import resolve, search, search_video_id, ResolveError
-from artists import get_artist, get_artist_catalog
-from lyrics import get_timed_lyrics
-from recommendations import ALBUM_ID, LIMIT, get_discovery, get_recommendations
+from resolver import search_video_id
+from recommendations import ALBUM_ID, LIMIT
 from audio_relay import register_audio, relay_audio
 from downloads import router as downloads_router
+from media_sandbox import METADATA_BYTES, production_egress
+from security import BrowserHeaders, MEDIA_JOBS, MediaBudget, MediaBusy, RequestBudget, browser_headers
 
-class RedactOAuthQuery(logging.Filter):
+class RedactSensitiveTargets(logging.Filter):
     def filter(self, record):
         # Uvicorn logs request targets including query strings by default.
         if isinstance(record.args, tuple) and len(record.args) == 5:
             args = list(record.args)
-            if isinstance(args[2], str) and args[2].startswith('/api/v1/auth/telegram/callback'):
-                args[2] = args[2].split('?', 1)[0]
+            if isinstance(args[2], str):
+                target = args[2].split('?', 1)[0]
+                if target.startswith('/api/v1/audio/'):
+                    target = '/api/v1/audio/[redacted]'
+                args[2] = target
                 record.args = tuple(args)
         return True
 
 
-logging.getLogger('uvicorn.access').addFilter(RedactOAuthQuery())
+logging.getLogger('uvicorn.access').addFilter(RedactSensitiveTargets())
 log = logging.getLogger('openmusic')
-app = FastAPI()
+app = FastAPI(lifespan=production_egress, **(dict(docs_url=None, redoc_url=None, openapi_url=None) if settings.PRODUCTION else {}))
+media_budget = MediaBudget()
+app.add_middleware(RequestBudget)
 app.add_middleware(CORSMiddleware, allow_origins=settings.ALLOWED_ORIGINS, allow_credentials=True, allow_methods=['POST', 'GET', 'PUT', 'DELETE'], allow_headers=['Content-Type', 'Range', 'X-CSRF-Token'], expose_headers=['Content-Length', 'Content-Range', 'Accept-Ranges', 'Content-Disposition'])
 app.include_router(accounts_router)
 app.include_router(library_router)
 app.include_router(downloads_router)
 
 
-@app.middleware('http')
-async def private_responses(request: Request, call_next):
-    response = await call_next(request)
-    if request.url.path.startswith(('/api/v1/auth', '/api/v1/likes', '/api/v1/follows',
-                                    '/api/v1/playlists', '/api/v1/listening')):
-        response.headers['Cache-Control'] = 'no-store'
-        response.headers['Referrer-Policy'] = 'no-referrer'
+app.add_middleware(BrowserHeaders, production=settings.PRODUCTION)
+
+
+@app.exception_handler(MediaBusy)
+async def media_busy(request: Request, exc):
+    response = error('MEDIA_BUSY', 'Media service is busy. Try again shortly.', 503)
+    response.headers['Retry-After'] = '3'
+    return response
+
+
+@app.exception_handler(Exception)
+async def unexpected_error(request: Request, exc):
+    log.error('Request failed: %s', type(exc).__name__)
+    response = error('INTERNAL_ERROR', 'The request could not be completed.', 500)
+    response.headers.update(browser_headers(settings.PRODUCTION))
     return response
 
 
@@ -65,7 +77,7 @@ async def database_unavailable(request: Request, exc):
 
 @app.exception_handler(HTTPException)
 async def account_error(request: Request, exc):
-    return error('AUTH_REQUIRED' if exc.status_code == 401 else 'REQUEST_FAILED', exc.detail, exc.status_code)
+    return error('AUTH_REQUIRED' if exc.status_code == 401 else 'REQUEST_FAILED', exc.detail, exc.status_code, exc.headers)
 
 
 class ResolveRequest(BaseModel):
@@ -86,8 +98,8 @@ class ResolveRequest(BaseModel):
         return self
 
 
-def error(code, message, status):
-    return JSONResponse({'error': {'code': code, 'message': message}}, status_code=status, headers={'Cache-Control': 'no-store'})
+def error(code, message, status, headers=None):
+    return JSONResponse({'error': {'code': code, 'message': message}}, status_code=status, headers={'Cache-Control': 'no-store', **(headers or {})})
 
 
 @app.exception_handler(RequestValidationError)
@@ -95,77 +107,38 @@ async def invalid_request(request: Request, exc: RequestValidationError):
     return error('INVALID_REQUEST', 'Invalid request.', 422)
 
 
-def worker(conn, query, video_id, page=None, artist_request=None, recommendation_request=None,
-           discovery_request=None, lyrics_video_id=None, search_mode='songs', artist_catalog_request=None):
-    if os.name == 'posix':
-        os.setsid()
-    try:
-        if artist_catalog_request is not None:
-            result = get_artist_catalog(**artist_catalog_request)
-        elif lyrics_video_id is not None:
-            result = get_timed_lyrics(lyrics_video_id)
-        elif discovery_request is not None:
-            result = get_discovery(**discovery_request)
-        elif recommendation_request is not None:
-            result = get_recommendations(**recommendation_request)
-        elif artist_request is not None:
-            result = get_artist(**artist_request)
-        elif page is not None:
-            result = search(query, page, search_mode)
-        else:
-            result = resolve(query, video_id)
-        conn.send(('ok', result))
-    except ResolveError as exc:
-        log.warning('Resolve failed: %s', exc.code)
-        conn.send(('error', (exc.code, exc.message)))
-    except Exception as exc:
-        log.warning('Resolve failed: %s', type(exc).__name__)
-        failure = ('ARTIST_UNAVAILABLE', 'Could not load the artist profile') if artist_request is not None else ('RESOLVE_FAILED', 'Could not load track details.')
-        conn.send(('error', failure))
-    finally:
-        conn.close()
-
-
 def run_resolve(query, video_id, timeout=30, page=None, artist_request=None, recommendation_request=None,
                 discovery_request=None, lyrics_video_id=None, search_mode='songs', artist_catalog_request=None):
-    ctx = multiprocessing.get_context('spawn')
-    parent, child = ctx.Pipe(duplex=False)
-    process = ctx.Process(target=worker, args=(child, query, video_id, page, artist_request,
-                                              recommendation_request, discovery_request, lyrics_video_id, search_mode, artist_catalog_request))
-    start = time.monotonic()
+    from media_sandbox import run_media
+
+    options = dict(query=query, video_id=video_id, page=page, artist_request=artist_request,
+                   recommendation_request=recommendation_request, discovery_request=discovery_request,
+                   lyrics_video_id=lyrics_video_id, search_mode=search_mode,
+                   artist_catalog_request=artist_catalog_request)
     try:
-        process.start()
-        child.close()
-        if parent.poll(max(0, timeout - (time.monotonic() - start))):
-            try:
-                return parent.recv()
-            except EOFError:
-                return ('error', ('RESOLVE_FAILED', 'Could not load track details.'))
-        log.warning('Resolve timed out')
-        return ('error', ('RESOLVE_TIMEOUT', 'The request timed out.'))
-    finally:
-        parent.close()
-        child.close()
-        if process.pid is not None:
-            if process.is_alive():
-                if os.name == 'posix':
-                    try:
-                        os.killpg(process.pid, signal.SIGTERM)
-                    except ProcessLookupError:
-                        process.terminate()
-                else:
-                    process.terminate()
-            process.join(timeout=1)
-            if process.is_alive():
-                process.kill()
-                process.join()
+        status, output, _ = run_media('resolve', [json.dumps(options)], timeout, max_file=METADATA_BYTES)
+        if status == 0 and len(output) <= METADATA_BYTES:
+            kind, result = json.loads(output)
+            if (kind == 'ok' and isinstance(result, dict)
+                    or kind == 'error' and isinstance(result, list) and len(result) == 2
+                    and all(isinstance(value, str) for value in result)):
+                return kind, result
+    except subprocess.TimeoutExpired:
+        log.warning('Media worker timed out')
+        return 'error', ('RESOLVE_TIMEOUT', 'The request timed out.')
+    except (OSError, ValueError, RuntimeError):
+        log.warning('Media worker failed')
+    return 'error', ('RESOLVE_FAILED', 'Could not load track details.')
 
 
 @app.post('/api/v1/resolve')
 async def resolve_endpoint(body: ResolveRequest):
-    kind, result = await asyncio.to_thread(run_resolve, body.query, body.video_id)
+    kind, result = await media_budget.run(run_resolve, body.query, body.video_id)
     if kind == 'ok':
-        result['audio_path'] = register_audio(result['stream_url'])
+        try:
+            result['audio_path'] = register_audio(result.get('stream_url'))
+        except ValueError:
+            return error('STREAM_UNAVAILABLE', 'The audio stream is unavailable.', 502)
         return JSONResponse(result, headers={'Cache-Control': 'no-store'})
     code, message = result
     return error(code, message, 404 if code == 'TRACK_NOT_FOUND' else 504 if code == 'RESOLVE_TIMEOUT' else 502)
@@ -194,7 +167,7 @@ pending_searches = {}
 
 async def fetch_search_page(query, page, mode, key):
     try:
-        kind, result = await asyncio.to_thread(run_resolve, query, None, page=page, search_mode=mode)
+        kind, result = await media_budget.run(run_resolve, query, None, page=page, search_mode=mode)
         if kind == 'ok':
             ttl = SEARCH_CACHE_TTL if result['items'] else EMPTY_SEARCH_CACHE_TTL
             search_cache[key] = (time.monotonic() + ttl, result)
@@ -216,6 +189,8 @@ async def search_endpoint(body: SearchRequest):
 
     pending = pending_searches.get(key)
     if pending is None:
+        if len(pending_searches) >= MEDIA_JOBS:
+            raise MediaBusy
         pending = asyncio.create_task(fetch_search_page(body.query, body.page, body.mode, key))
         pending_searches[key] = pending
     # A cancelled waiter must not interrupt a search shared with other requests.
@@ -236,37 +211,17 @@ class RecommendationRequest(VideoRequest):
     pass
 
 
-recommendation_slots = asyncio.Semaphore(2)
-
-
 @app.post('/api/v1/recommendations')
 async def recommendations_endpoint(body: RecommendationRequest):
-    try:
-        await asyncio.wait_for(recommendation_slots.acquire(), timeout=2)
-    except TimeoutError:
-        return JSONResponse({'items': []}, headers={'Cache-Control': 'no-store'})
-    try:
-        kind, result = await asyncio.to_thread(
-            run_resolve, None, None, timeout=8, recommendation_request=body.model_dump(exclude_defaults=True)
-        )
-    finally:
-        recommendation_slots.release()
+    kind, result = await media_budget.run(
+        run_resolve, None, None, timeout=8, recommendation_request=body.model_dump(exclude_defaults=True)
+    )
     return JSONResponse(result if kind == 'ok' else {'items': []}, headers={'Cache-Control': 'no-store'})
-
-
-lyrics_slots = asyncio.Semaphore(2)
 
 
 @app.post('/api/v1/lyrics')
 async def lyrics_endpoint(body: VideoRequest):
-    try:
-        await asyncio.wait_for(lyrics_slots.acquire(), timeout=2)
-    except TimeoutError:
-        return error('LYRICS_UNAVAILABLE', 'Could not load lyrics.', 503)
-    try:
-        kind, result = await asyncio.to_thread(run_resolve, None, None, timeout=9, lyrics_video_id=body.video_id)
-    finally:
-        lyrics_slots.release()
+    kind, result = await media_budget.run(run_resolve, None, None, timeout=9, lyrics_video_id=body.video_id)
     if kind == 'ok':
         return JSONResponse(result, headers={'Cache-Control': 'no-store'})
     return error('LYRICS_UNAVAILABLE', 'Could not load lyrics.', 504 if result[0] == 'RESOLVE_TIMEOUT' else 502)
@@ -291,28 +246,18 @@ class DiscoveryRequest(BaseModel):
     album_ids: list[Annotated[str, Field(pattern=f'^{ALBUM_ID.pattern}$')]] = Field(max_length=LIMIT)
 
 
-discovery_slots = asyncio.Semaphore(2)
-
-
 @app.post('/api/v1/discovery')
 async def discovery_endpoint(body: DiscoveryRequest):
     empty = {'artists': [], 'albums': []}
-    try:
-        await asyncio.wait_for(discovery_slots.acquire(), timeout=2)
-    except TimeoutError:
-        return JSONResponse(empty, headers={'Cache-Control': 'no-store'})
-    try:
-        kind, result = await asyncio.to_thread(
-            run_resolve, None, None, timeout=12, discovery_request=body.model_dump()
-        )
-    finally:
-        discovery_slots.release()
+    kind, result = await media_budget.run(
+        run_resolve, None, None, timeout=12, discovery_request=body.model_dump()
+    )
     return JSONResponse(result if kind == 'ok' else empty, headers={'Cache-Control': 'no-store'})
 
 
 @app.post('/api/v1/artist')
 async def artist_endpoint(body: ArtistRequest):
-    kind, result = await asyncio.to_thread(run_resolve, None, None, artist_request=body.model_dump())
+    kind, result = await media_budget.run(run_resolve, None, None, artist_request=body.model_dump())
     if kind == 'ok':
         return JSONResponse(result, headers={'Cache-Control': 'no-store'})
     code, message = result
@@ -322,7 +267,7 @@ async def artist_endpoint(body: ArtistRequest):
 
 @app.post('/api/v1/artist/catalog')
 async def artist_catalog_endpoint(body: ArtistRequest):
-    kind, result = await asyncio.to_thread(run_resolve, None, None, artist_catalog_request=body.model_dump())
+    kind, result = await media_budget.run(run_resolve, None, None, artist_catalog_request=body.model_dump())
     if kind == 'ok':
         return JSONResponse(result, headers={'Cache-Control': 'no-store'})
     code, message = result

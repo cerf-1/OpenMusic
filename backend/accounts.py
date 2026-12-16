@@ -6,7 +6,7 @@ import re
 import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Literal
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import urlencode
 
 import httpx
 import jwt
@@ -14,7 +14,9 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import RedirectResponse, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from artists import BROWSE_ID
-from database import database
+from database import database, lock_library
+from security import safe_image
+from media_sandbox import egress_url
 from recommendations import ALBUM_ID
 import settings
 
@@ -47,15 +49,17 @@ def session(request: Request):
                        'JOIN users u ON u.id=s.user_id WHERE s.token_hash=%s AND s.expires_at>UTC_TIMESTAMP(6)',
                        (digest(token),))
         user = cursor.fetchone()
-    if not user:
-        raise HTTPException(401, 'Your session has expired. Sign in again.')
+    read_token = request.headers.get('x-csrf-token')
+    if not user or (request.method == 'GET' and read_token is not None
+                    and not secrets.compare_digest(read_token.encode(), user['csrf_token'].encode())):
+        raise HTTPException(401, 'Your session changed. Sign in again.')
     return user
 
 
 def mutation(request: Request, user=Depends(session)):
     origin = request.headers.get('origin')
     if origin not in [settings.PUBLIC_ORIGIN, *settings.ALLOWED_ORIGINS] or not secrets.compare_digest(
-            request.headers.get('x-csrf-token', ''), user['csrf_token']):
+            request.headers.get('x-csrf-token', '').encode(), user['csrf_token'].encode()):
         raise HTTPException(403, 'Refresh the page and try again.')
     return user
 
@@ -66,8 +70,6 @@ def start():
         raise HTTPException(503, 'Telegram sign-in is not configured yet.')
     state, browser, verifier = (secrets.token_urlsafe(32) for _ in range(3))
     with database() as cursor:
-        cursor.execute('DELETE FROM oauth_states WHERE expires_at<=UTC_TIMESTAMP(6)')
-        cursor.execute('DELETE FROM sessions WHERE expires_at<=UTC_TIMESTAMP(6)')
         cursor.execute('INSERT INTO oauth_states (state_hash,browser_hash,verifier,expires_at) VALUES (%s,%s,%s,%s)',
                        (digest(state), digest(browser), verifier, expiry(600)))
     challenge = base64.urlsafe_b64encode(digest(verifier)).decode().rstrip('=')
@@ -83,7 +85,7 @@ def verify_token(token):
     """Only Telegram's fixed JWKS endpoint and RS256 keys are trusted."""
     try:
         # Fetch with bounded timeout and without redirects; never follow token-supplied key URLs.
-        response = httpx.get(settings.ISSUER + '/.well-known/jwks.json', timeout=8)
+        response = httpx.get(settings.ISSUER + '/.well-known/jwks.json', timeout=8, trust_env=False, proxy=egress_url())
         response.raise_for_status()
         keys = jwt.PyJWKSet.from_dict(response.json())
         header = jwt.get_unverified_header(token)
@@ -100,8 +102,7 @@ def verify_token(token):
         for key, limit in [('preferred_username', 128), ('picture', 2048)]:
             if claims.get(key) is not None and (not isinstance(claims[key], str) or len(claims[key]) > limit):
                 raise jwt.InvalidTokenError('Invalid profile')
-        if claims.get('picture') and urlsplit(claims['picture']).scheme != 'https':
-            raise jwt.InvalidTokenError('Invalid picture')
+        claims['picture'] = safe_image(claims.get('picture'), local=False)
         return claims
     except httpx.HTTPError:
         raise HTTPException(502, 'Telegram is temporarily unavailable.') from None
@@ -127,7 +128,7 @@ def callback(request: Request, state: str = Query(max_length=128),
         response = httpx.post(settings.ISSUER + '/token', data={
             'grant_type': 'authorization_code', 'code': code, 'redirect_uri': settings.CALLBACK_URL,
             'client_id': settings.CLIENT_ID, 'code_verifier': pending['verifier']},
-            auth=(settings.CLIENT_ID, settings.CLIENT_SECRET), timeout=8)
+            auth=(settings.CLIENT_ID, settings.CLIENT_SECRET), timeout=8, trust_env=False, proxy=egress_url())
         if response.status_code in (400, 401):
             raise HTTPException(401, 'Invalid Telegram authorization code.')
         response.raise_for_status()
@@ -150,7 +151,7 @@ def callback(request: Request, state: str = Query(max_length=128),
                        (digest(request.cookies.get(settings.SESSION_COOKIE, '')),))
         cursor.execute('INSERT INTO sessions (token_hash,user_id,csrf_token,expires_at) VALUES (%s,%s,%s,%s)',
                        (digest(token), user_id, csrf, expiry(settings.SESSION_SECONDS)))
-    response = RedirectResponse(settings.FRONTEND_URL, status_code=302)
+    response = RedirectResponse(settings.FRONTEND_URL + '/?session=changed', status_code=302)
     set_cookie(response, settings.SESSION_COOKIE, token, settings.SESSION_SECONDS)
     response.delete_cookie(settings.STATE_COOKIE, path='/', secure=settings.PRODUCTION, httponly=True, samesite='lax')
     return response
@@ -158,7 +159,8 @@ def callback(request: Request, state: str = Query(max_length=128),
 
 @router.get('/auth/me')
 def me(user=Depends(session)):
-    return {'user': {key: user[key] for key in ('id', 'name', 'username', 'avatar')}, 'csrf_token': user['csrf_token']}
+    return {'user': {**{key: user[key] for key in ('id', 'name', 'username')},
+                     'avatar': safe_image(user['avatar'], local=False)}, 'csrf_token': user['csrf_token']}
 
 
 @router.post('/auth/logout')
@@ -194,11 +196,10 @@ class Metadata(BaseModel):
     @field_validator('cover')
     @classmethod
     def safe_cover(cls, value):
-        if value is not None and not (re.fullmatch(r'\./assets/[a-z0-9-]+\.(jpg|png)', value)
-                                      or (urlsplit(value).scheme == 'https' and urlsplit(value).hostname
-                                          and not urlsplit(value).username and not any(c.isspace() for c in value))):
+        if value is not None and safe_image(value) is None:
             raise ValueError('Invalid cover')
         return value
+
 
 
 def identity(kind, source, source_id):
@@ -219,6 +220,7 @@ def likes(type: Literal['track', 'album'], limit: int = Query(default=50, ge=1, 
         rows = cursor.fetchall()
     items = rows[:limit]
     for item in items:
+        item['cover'] = safe_image(item['cover'])
         credits = item.pop('artist_credits')
         if credits:
             item['artist_credits'] = json.loads(credits)
@@ -231,6 +233,14 @@ def put_like(type: Literal['track', 'album'], source: str, source_id: str,
     identity(type, source, source_id)
     credits = json.dumps([credit.model_dump(exclude_none=True) for credit in body.artist_credits]) if body.artist_credits else None
     with database() as cursor:
+        lock_library(cursor, user['id'])
+        cursor.execute('SELECT 1 FROM likes WHERE user_id=%s AND type=%s AND source=%s AND source_id=%s',
+                       (user['id'], type, source, source_id))
+        if not cursor.fetchone():
+            cursor.execute('SELECT COUNT(*) AS count FROM likes WHERE user_id=%s AND type=%s',
+                           (user['id'], type))
+            if cursor.fetchone()['count'] >= 2000:
+                raise HTTPException(409, 'This favorites collection is full.')
         cursor.execute('INSERT INTO likes (user_id,type,source,source_id,title,artist,artist_credits,cover,duration_seconds) '
                        'VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) ON DUPLICATE KEY UPDATE '
                        'title=VALUES(title),artist=VALUES(artist),'
@@ -269,6 +279,8 @@ def artist_follows(limit: int = Query(default=50, ge=1, le=100),
                        'ORDER BY created_at DESC,browse_id DESC LIMIT %s OFFSET %s',
                        (user['id'], limit + 1, offset))
         rows = cursor.fetchall()
+    for row in rows:
+        row['cover'] = safe_image(row['cover'])
     return {'items': rows[:limit], 'has_more': len(rows) > limit}
 
 
@@ -276,6 +288,13 @@ def artist_follows(limit: int = Query(default=50, ge=1, le=100),
 def put_follow(browse_id: str, body: FollowMetadata, user=Depends(mutation)):
     follow_id(browse_id)
     with database() as cursor:
+        lock_library(cursor, user['id'])
+        cursor.execute('SELECT 1 FROM artist_follows WHERE user_id=%s AND browse_id=%s',
+                       (user['id'], browse_id))
+        if not cursor.fetchone():
+            cursor.execute('SELECT COUNT(*) AS count FROM artist_follows WHERE user_id=%s', (user['id'],))
+            if cursor.fetchone()['count'] >= 1000:
+                raise HTTPException(409, 'This followed artists collection is full.')
         cursor.execute('INSERT INTO artist_follows (user_id,browse_id,name,cover) VALUES (%s,%s,%s,%s) '
                        'ON DUPLICATE KEY UPDATE name=VALUES(name),cover=COALESCE(VALUES(cover),cover)',
                        (user['id'], browse_id, body.name, body.cover))

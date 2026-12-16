@@ -1,3 +1,2 @@
-// Default: frontend and API share one origin. For a separate local static server,
-// set this explicitly to 'http://127.0.0.1:8000' and allow that frontend origin.
+// Frontend and API share one origin in a release.
 export const API_BASE = '';

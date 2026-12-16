@@ -5,6 +5,7 @@ const {chromium}=await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const browser=await chromium.launch({executablePath:process.env.CHROME_PATH || '/usr/bin/google-chrome'});
 const origin=process.env.UI_TEST_ORIGIN || 'http://127.0.0.1:4173';
 const user={id:17,name:'Listener'};
+let currentUser=user, failPrivateReads=false;
 const artist={name:'Northbound',browse_id:'UC'+'a'.repeat(22),header_image:'./assets/cover-night.jpg'};
 const song={video_id:'abc12345678',title:'Night Train',artist:artist.name,
   artist_credits:[{name:artist.name,browse_id:artist.browse_id}],
@@ -15,10 +16,12 @@ const likes={track:[],album:[]};
 const playlists=new Map();
 let history={};
 let followed=[], signedIn=true, searchCalls=0, failAlbumLoad=false, failFollow=false;
-const page=await browser.newPage({viewport:{width:1440,height:900}});
+const context=await browser.newContext({viewport:{width:1440,height:900}});
+const page=await context.newPage();
 page.setDefaultTimeout(7500);
 const errors=[];
 page.on('pageerror',error=>errors.push(error.message));
+await page.route('https://fonts.googleapis.com/**',route=>route.fulfill({contentType:'text/css',body:''}));
 await page.addInitScript(({song,user})=>{
   const now=Date.now();
   const day=Math.floor((now-new Date(now).getTimezoneOffset()*60000)/86400000);
@@ -44,10 +47,13 @@ await page.route('**/api/v1/**',async route=>{
   const method=request.method();
   const response=(json,status=200)=>route.fulfill({json,status});
   if(path.endsWith('/auth/me')){
-    return signedIn ? response({user,csrf_token:'test'}) : response({},401);
+    return signedIn ? response({user:currentUser,csrf_token:'test'}) : response({},401);
   }
   if(path.endsWith('/auth/telegram/start'))return route.fulfill({status:204});
   if(path.endsWith('/auth/logout')){signedIn=false;return route.fulfill({status:204});}
+  if(failPrivateReads && /^\/api\/v1\/(?:listening|playlists|likes|follows)(?:$|\/)/.test(path)){
+    return response({error:{message:'Temporary failure.'}},503);
+  }
   if(path.endsWith('/listening/import')){
     history=Object.fromEntries(request.postDataJSON().items.map(entry=>[entry.track.video_id,entry]));
     return response({history,on_repeat:[]});
@@ -98,6 +104,10 @@ try {
   await heading('Your Library');
   await page.locator('.user-profile').click();
   await page.getByRole('menuitem',{name:'Settings',exact:true}).click();
+  page.once('dialog',async dialog=>{
+    assert.match(dialog.message(),/into Listener/);
+    await dialog.accept();
+  });
   await page.getByRole('button',{name:'Import playlists from this device'}).click();
   await page.getByRole('button',{name:'Import playlists from this device'}).waitFor({state:'hidden'});
   assert.equal(await page.evaluate(()=>localStorage.getItem('openmusic-playlists')),null);
@@ -172,6 +182,33 @@ try {
   await filter('Songs');
   await results.getByRole('button',{name:'Unlike track',exact:true}).click();
   await heading('No liked songs yet');
+  await page.evaluate(()=>{
+    localStorage.setItem('openmusic-home-recommendations:v1:account-17','{"seeds":["old"]}');
+  });
+  const neighbor=await context.newPage();
+  await neighbor.route('**/session-test',route=>route.fulfill({contentType:'text/html',body:'<title>Session change</title>'}));
+  // Signal the new login before the old account's library can be shown under the new name.
+  await neighbor.goto(origin+'/session-test');
+  likes.album=[{...album,source:'youtube',source_id:album.id}];
+  followed=[{browse_id:artist.browse_id,name:artist.name}];
+  await page.goto(origin+'/settings');
+  assert.equal(await page.evaluate(()=>localStorage.getItem('openmusic-home-recommendations:v1:account-17')),null);
+  await library();
+  await filter('Albums');
+  await results.getByRole('button',{name:album.title,exact:true}).waitFor();
+  currentUser={id:18,name:'Next account'};
+  failPrivateReads=true;
+  await neighbor.evaluate(()=>{
+    const channel=new BroadcastChannel('openmusic:session-changed');
+    channel.postMessage('changed');
+    channel.close();
+  });
+  await page.getByText('Some saved music could not be loaded.',{exact:false}).waitFor();
+  assert.equal(await results.getByRole('button',{name:album.title,exact:true}).count(),0);
+  assert.equal(await page.locator('#custom-playlists').getByText('Morning mix').count(),0);
+  await filter('Artists');
+  assert.equal(await results.getByRole('button',{name:/Northbound/}).count(),0);
+  await neighbor.close();
   await page.locator('.user-profile').click();
   await page.getByRole('menuitem',{name:'Log Out',exact:true}).click();
   await filter('All');

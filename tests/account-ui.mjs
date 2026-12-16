@@ -9,8 +9,9 @@ try {
   const context=await browser.newContext();
   const page=await context.newPage();
   page.on('pageerror', error=>errors.push(error.message));
+  await page.route('https://fonts.googleapis.com/**',route=>route.fulfill({contentType:'text/css',body:''}));
   let user=null,failSave=false,failLogout=false,resolveCalls=[];
-  const avatarUrl='https://telegram-avatar.example/profile.jpg';
+  const avatarUrl='https://t.me/i/userpic/320/test_listener.jpg';
   let avatarAvailable=false;
   await page.route(avatarUrl,route=>avatarAvailable
     ? route.fulfill({path:new URL('../dist/assets/cover-coast.jpg',import.meta.url).pathname,contentType:'image/jpeg'})

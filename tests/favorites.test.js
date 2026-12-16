@@ -52,7 +52,7 @@ test('stable demo keys and case-sensitive video IDs never include transient audi
   assert.deepEqual(favoriteIdentity({id:999,key:'weightless'}),['demo','weightless']);
   const item={video_id:'Abc_def-123',title:'Song',artist:'Artist',duration:123.5,cover:'https://image.example/art',stream_url:'secret',audio_path:'/temporary'};
   assert.deepEqual(favoriteIdentity(item),['youtube','Abc_def-123']);
-  assert.deepEqual(favoriteMetadata(item),{title:'Song',artist:'Artist',duration_seconds:124,cover:'https://image.example/art'});
+  assert.deepEqual(favoriteMetadata(item),{title:'Song',artist:'Artist',duration_seconds:124,cover:'https://i.ytimg.com/vi/Abc_def-123/mqdefault.jpg'});
   assert.deepEqual(favoriteMetadata({title:'Afterglow',artist:'Sora',cover:'AFTER<br>GLOW',art:'hero.png'}),
     {title:'Afterglow',artist:'Sora',cover:'./assets/hero.png',duration_seconds:null});
 });

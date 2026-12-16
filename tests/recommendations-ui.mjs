@@ -1,6 +1,6 @@
 // Run against npm start or the backend. API and media are controlled by this test.
 import assert from 'node:assert/strict';
-import { rankListening, recordListening } from '../dist/recommendations.js';
+import { discoverySeeds, rankListening, recordListening } from '../dist/recommendations.js';
 
 const {chromium}=await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const browser=await chromium.launch({executablePath:process.env.CHROME_PATH || '/usr/bin/google-chrome',headless:true});
@@ -31,6 +31,7 @@ async function scenario(run, {recommend, discover, user=null, likes=[]}) {
   const account={user,likes};
   const listening=new Map();
   page.on('pageerror',error=>errors.push(error.message));
+  await page.route('https://fonts.googleapis.com/**',route=>route.fulfill({contentType:'text/css',body:''}));
   await page.addInitScript(()=>{
     let offset=0;
     const now=performance.now.bind(performance);
@@ -77,6 +78,7 @@ async function scenario(run, {recommend, discover, user=null, likes=[]}) {
       const {video_id}=request.postDataJSON();
       return route.fulfill({json:{stream_url:`${origin}/audio/${video_id}`,duration_seconds:180}});
     }
+    if(path.endsWith('/artist/catalog'))return route.fulfill({json:{tracks:[sameArtist],albums:[]}});
     if(path.endsWith('/artist'))return route.fulfill({json:{name:r1.artist,header_image:'/assets/hero.png'}});
     if(path.endsWith('/recommendations')){
       const payload=request.postDataJSON();
@@ -147,12 +149,14 @@ try {
     await page.reload();
     await page.getByRole('button',{name:release.title,exact:true}).waitFor();
     assert.deepEqual(await snapshot(),previous);
-    assert.deepEqual(calls,[seed(b,true)]);
-    assert.equal(discoveryCalls.length,1);
+    assert.deepEqual(calls,[seed(b,true),seed(b,true)]);
+    assert.equal(discoveryCalls.length,2);
+    assert.equal(await page.evaluate(()=>Object.keys(localStorage)
+      .some(key=>key.startsWith('openmusic-home-recommendations:v1:account-'))),false);
     assert.equal(await page.locator('#home-radio [role=status]').count(),0);
     await page.getByRole('button',{name:release.title,exact:true}).click();
     await page.getByRole('dialog').getByRole('button',{name:r2.title,exact:true}).waitFor();
-    assert.equal(discoveryCalls.length,1);
+    assert.equal(discoveryCalls.length,2);
     await close();
     await quickPlay(a);
     await nowPlaying(a);
@@ -191,19 +195,21 @@ try {
   await scenario(async ({page,calls,discoveryCalls})=>{
     const album=page.getByRole('button',{name:release.title,exact:true});
     await album.waitFor();
-    const before=calls.slice();
-    assert.deepEqual(before,[a,b,manual].map(song=>seed(song,true)));
+    const day=await page.evaluate(()=>Math.floor(Date.now()/86400000));
+    const seedsForDay=n=>discoverySeeds(rotatingLikes,n).map(song=>seed(song,true));
+    const before=seedsForDay(day);
+    assert.deepEqual(calls,before);
     await page.reload();
     await album.waitFor();
-    assert.deepEqual(calls,before);
-    assert.equal(discoveryCalls.length,1);
+    assert.deepEqual(calls,[...before,...before]);
+    assert.equal(discoveryCalls.length,2);
 
-    await page.clock.setFixedTime(new Date(Date.now()+86400000));
+    await page.clock.setFixedTime(new Date((day+1)*86400000+3600000));
     const refreshed=page.waitForResponse(response=>response.url().endsWith('/discovery'));
     await page.reload();
     await album.waitFor();
     await refreshed;
-    assert.deepEqual(calls.slice(before.length),[b,manual,found].map(song=>seed(song,true)));
+    assert.deepEqual(calls.slice(before.length*2),seedsForDay(day+1));
   },{user:{id:4,name:'Listener'},likes:rotatingLikes,recommend:()=>[sameArtist]});
 
   await scenario(async ({page,calls,discoveryCalls,quickPlay,nowPlaying,stopped,media})=>{
@@ -408,6 +414,7 @@ try {
     await nowPlaying(r2);
     await page.locator('.artist-card').getByText(r1.artist).click();
     await page.getByRole('heading',{name:r1.artist}).waitFor();
+    await page.locator('#artist-track-list').getByText(r1.title,{exact:true}).waitFor();
     const artisticSeed=page.waitForRequest(request=>request.url().endsWith('/recommendations')
       && request.postDataJSON().video_id===r1.video_id);
     await page.locator('[data-action=play-artist]').click();

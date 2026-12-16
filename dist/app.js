@@ -1,7 +1,7 @@
-import { accountTrack, legacyListening, legacyListeningKey, legacyPlaylistId, legacyPlaylistKey, legacyPlaylists } from './account-library.js';
+import { accountTrack, legacyListening, legacyListeningKey, legacyPlaylistId, legacyPlaylistKey, legacyPlaylistOwner, legacyPlaylists, importBatchSize, safeImage } from './account-library.js';
 import { artistBrowseId, artistCredits, artistKey, artistLabel, artistProfile } from './artists.js?v=2';
 import { API_BASE } from './config.js';
-import { FavoritesClient, favoriteIdentity, favoriteMetadata } from './favorites.js?v=3';
+import { FavoritesClient, favoriteIdentity, favoriteMetadata } from './favorites.js?v=4';
 import { createArtworkWave } from './artwork-wave.js?v=9';
 import { AudioEngine, searchTracks, recommendTracks, discoverMusic } from './stream.js?v=15';
 import { discoverySeeds, diversifyByArtist, heardArtists, interleave, rankListening, recordListening } from './recommendations.js';
@@ -57,6 +57,7 @@ function hydrateIcons(root=document) { root.querySelectorAll('[data-icon]').forE
 const esc = value => String(value).replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const tracks = [];
 const tracksByVideoId = new Map();
+const accountTrackSnapshots = new Map();
 const placeholderArt = './assets/hero.png';
 let station = null, homeRadio = null, homeRadioRequest = null;
 const guestHistoryKey = 'openmusic-guest-listening:v1';
@@ -285,7 +286,7 @@ function libraryContent() {
 }
 function recentLibraryTracks() {
   return rankListening(listeningProfile.history || {}).sort((a,b)=>b.lastPlayed-a.lastPlayed)
-    .map(entry=>registerTrack(entry.track));
+    .map(entry=>state.user?registerAccountTrack(entry.track):registerTrack(entry.track));
 }
 function libraryResults() {
   const query=queryKey(library.query);
@@ -325,7 +326,7 @@ function libraryResults() {
     albums:album=>albumCard(album),
     artists:artist=>artistCard(artist),
     playlists:playlist=>`<button class="collection-item library-playlist" data-action="custom-playlist" data-id="${playlist.id}">
-      <span class="collection-cover">${icon('music')}</span><span>${esc(playlist.name)}<small>${playlist.tracks.length} ${trackWord(playlist.tracks.length)}</small></span>${icon('right')}</button>`
+      <span class="collection-cover">${icon('music')}</span><span>${esc(playlist.name)}<small>${playlist.track_count} ${trackWord(playlist.track_count)}</small></span>${icon('right')}</button>`
   };
   return sections.map(([key,title])=>{
     const ids=lists[key], renderCard=cards[key], isTracks=!renderCard;
@@ -375,8 +376,13 @@ function setView(view) {
   state.view=view;
   topbar.hidden=view!=='home';
 }
+function hasLegacyPlaylists() {
+  const saved=readSaved(legacyPlaylistKey,null);
+  return Array.isArray(saved) && saved.length>0;
+}
 function canImportPlaylists() {
-  return !!state.user && legacyPlaylists(readSaved(legacyPlaylistKey,[])).length>0;
+  const owner=readSaved(legacyPlaylistOwner,null);
+  return !!state.user && hasLegacyPlaylists() && (owner===null || owner===state.user.id);
 }
 function settingsContent() {
   return `<section class="settings-page" aria-labelledby="settings-title">
@@ -388,6 +394,7 @@ function settingsContent() {
       </div>
       <button type="button" class="secondary-button" data-action="retry-account" ${state.user?'':'hidden'}>Refresh library</button>
       <button type="button" class="secondary-button" data-action="import-playlists" ${canImportPlaylists()?'':'hidden'}>Import playlists from this device</button>
+      <button type="button" class="secondary-button" data-action="discard-playlists" ${hasLegacyPlaylists()?'':'hidden'}>Clear old device playlists</button>
       <button type="button" class="secondary-button" data-action="login" ${state.user?'hidden':''}>Sign in</button>
     </section>
     <p class="settings-device-note">Preferences are saved in this browser.</p>
@@ -458,7 +465,7 @@ function restoreSettingsHistory() {
     if(name)openArtist(name,browseId);
   }
 }
-function updateSidebar() { document.querySelector('#liked-count').textContent=`${state.likes.size} ${trackWord(state.likes.size)}`;document.querySelector('#custom-playlists').innerHTML=state.playlists.map(p=>`<button class="collection-item" data-action="custom-playlist" data-id="${p.id}"><span class="collection-cover">${icon('music')}</span><span>${esc(p.name)}<small>${p.tracks.length} ${trackWord(p.tracks.length)}</small></span></button>`).join(''); }
+function updateSidebar() { document.querySelector('#liked-count').textContent=`${state.likes.size} ${trackWord(state.likes.size)}`;document.querySelector('#custom-playlists').innerHTML=state.playlists.map(p=>`<button class="collection-item" data-action="custom-playlist" data-id="${p.id}"><span class="collection-cover">${icon('music')}</span><span>${esc(p.name)}<small>${p.track_count} ${trackWord(p.track_count)}</small></span></button>`).join(''); }
 let artistHistory=[], artistController=null, artistHeaderController=null, artistSection='tracks';
 const artistHeaders=new Map();
 const artistPages=new Map();
@@ -587,13 +594,23 @@ const queryKey = query => query.trim().replace(/\s+/g, ' ').toLocaleLowerCase();
 function searchCover(url) {
   return url?.replace(/^(https:\/\/i\.ytimg\.com\/vi\/[A-Za-z0-9_-]{11}\/)hqdefault\.jpg$/, '$1mqdefault.jpg');
 }
-function registerTrack(item) {
+function registerTrack(item) { return registerTrackData(item,false); }
+function registerAccountTrack(item) { return registerTrackData(item,true); }
+function registerTrackData(item, personal) {
   let track=tracksByVideoId.get(item.video_id);
+  const oldId=track?.id ?? tracks.length;
+  if(personal && !accountTrackSnapshots.has(item.video_id)){
+    accountTrackSnapshots.set(item.video_id,track ? {...track} : null);
+  }else if(!personal && accountTrackSnapshots.has(item.video_id)){
+    track=accountTrackSnapshots.get(item.video_id);
+    accountTrackSnapshots.delete(item.video_id);
+    if(track){tracks[track.id]=track;tracksByVideoId.set(item.video_id,track);}
+  }
   if(!track){
-    track={id:tracks.length,video_id:item.video_id,title:item.title,artist:item.artist || '',
-      album:'YouTube',cover:searchCover(item.cover_link || item.cover) || `https://i.ytimg.com/vi/${encodeURIComponent(item.video_id)}/mqdefault.jpg`,
+    track={id:oldId,video_id:item.video_id,title:item.title,artist:item.artist || '',
+      album:'YouTube',cover:searchCover(safeImage(item.cover_link || item.cover)) || `https://i.ytimg.com/vi/${encodeURIComponent(item.video_id)}/mqdefault.jpg`,
       duration:item.duration_seconds || 0};
-    tracks.push(track);
+    tracks[oldId]=track;
     tracksByVideoId.set(item.video_id,track);
   }
   const credits=artistCredits(item);
@@ -785,9 +802,15 @@ function readListening(epoch, user) {
     const legacy=legacyListening(readSaved(key, {}));
     if(!legacy.length)return favorites.request('/listening');
     try {
-      const data=await favorites.request('/listening/import',{method:'POST',body:{items:legacy}});
-      if(epoch===state.authEpoch)forgetSaved(key);
-      return data;
+      for(let start=0;start<legacy.length;start+=importBatchSize){
+        if(epoch!==state.authEpoch)return;
+        await favorites.request('/listening/import?include_history=false',{
+          method:'POST',body:{items:legacy.slice(start,start+importBatchSize)}
+        });
+      }
+      if(epoch!==state.authEpoch)return;
+      forgetSaved(key);
+      return favorites.request('/listening');
     } catch(error) {
       if(epoch===state.authEpoch){
         const data=await favorites.request('/listening');
@@ -862,17 +885,17 @@ async function loadHomeRadio() {
   const day=Math.floor(Date.now()/86400000);
   if(discoveryRotation?.day!==day){
     const key='openmusic-discovery-rotation:'+scope;
-    const saved=readSaved(key,0);
+    const saved=guest ? readSaved(key,0) : discoveryRotation;
     const value=saved?.value ?? saved;
     const rotation=Number.isSafeInteger(value) && value>=0 ? value : 0;
     const advance=Number.isInteger(saved?.day) && saved.day<day ? 1 : 0;
-    discoveryRotation={day,value:(rotation+advance)%Number.MAX_SAFE_INTEGER};
-    writeSaved(key,discoveryRotation);
+    discoveryRotation={day,value:guest || saved ? (rotation+advance)%Number.MAX_SAFE_INTEGER : day};
+    if(guest)writeSaved(key,discoveryRotation);
   }
   const seeds=discoverySeeds(candidates,discoveryRotation.value);
   const key=seeds.map(track=>track.video_id).join(',');
   if(!homeRadio && !homeRadioRequest){
-    const saved=readSaved(cacheKey,null,guest);
+    const saved=guest ? readSaved(cacheKey,null,true) : null;
     if(validHomeRadioCache(saved)){
       homeRadio=buildHomeRadio(saved,history);
       renderHomeRecommendations();
@@ -907,7 +930,7 @@ async function loadHomeRadio() {
 
   const result={key,seeds,items,artistCandidates,artists,albums};
   homeRadio=buildHomeRadio(result,listeningProfile.history);
-  if(items.length && ok)writeSaved(cacheKey,result,guest);
+  if(guest && items.length && ok)writeSaved(cacheKey,result,true);
   homeRadioRequest=null;
   renderHomeRecommendations();
 }
@@ -1005,8 +1028,8 @@ function refillStation({recovery=false,rejectSeed=false}={}) {
     seed=[...radio.confirmed].reverse().find(eligible);
     if(seed===undefined && recovery){
       const history=rankListening(listeningProfile.history || {}).sort((a,b)=>b.lastPlayed-a.lastPlayed);
-      const repeated=history.filter(entry=>entry.listens>=2).map(entry=>registerTrack(entry.track));
-      const recent=history.filter(entry=>entry.listens===1).map(entry=>registerTrack(entry.track));
+      const repeated=history.filter(entry=>entry.listens>=2).map(entry=>state.user?registerAccountTrack(entry.track):registerTrack(entry.track));
+      const recent=history.filter(entry=>entry.listens===1).map(entry=>state.user?registerAccountTrack(entry.track):registerTrack(entry.track));
       seed=[...[...radio.listened].reverse(),...repeated,...state.likes,...recent].find(eligible);
     }
   }
@@ -1278,7 +1301,23 @@ function renderFullscreen() {
 }
 function smallModal(title,body,type='info') {showOverlay(`<div class="overlay-backdrop" data-backdrop><section class="modal small-modal" role="dialog" aria-modal="true" aria-labelledby="small-title">${closeButton}<h2 id="small-title">${title}</h2>${body}</section></div>`,{type});}
 function newPlaylist() {if(!state.user){startTelegramLogin();return;}smallModal('New playlist','<p>Name your playlist. The current track will be added.</p><form id="playlist-form"><input id="playlist-name" name="name" placeholder="Playlist name" required maxlength="50" autocomplete="off" aria-label="Playlist name" /><button type="submit" class="pill-button primary">Create playlist '+icon('plus')+'</button><p class="playlist-error" role="alert"></p></form>','new-playlist');setTimeout(()=>document.querySelector('#playlist-name')?.focus(),60);}
-function customPlaylist(id) {const p=state.playlists.find(item=>item.id===id);if(!p)return;showOverlay(`<div class="overlay-backdrop" data-backdrop><section class="modal" role="dialog" aria-modal="true" aria-labelledby="custom-title">${closeButton}<div class="modal-hero"><div class="large-heart collection-cover" style="height:130px;width:130px;border-radius:18px;background:var(--accent)">${icon('music')}</div><div><p class="modal-eyebrow">MADE BY YOU</p><h2 id="custom-title">${esc(p.name)}</h2><p>${p.tracks.length} ${trackWord(p.tracks.length)}</p></div></div><div class="modal-body"><div class="modal-actions"><button class="pill-button" data-action="play-custom" data-id="${id}">${icon('play')}Play</button><button class="secondary-button" data-action="add-current-custom" data-id="${id}">${icon('plus')}Current track</button></div>${p.tracks.map((id,i)=>trackRow(id,i)).join('')}<p class="playlist-error" role="alert"></p></div></section></div>`,{type:'custom',id});}
+async function customPlaylist(id) {const p=state.playlists.find(item=>item.id===id);if(!p)return;showOverlay(`<div class="overlay-backdrop" data-backdrop><section class="modal" role="dialog" aria-modal="true" aria-labelledby="custom-title">${closeButton}<div class="modal-hero"><div class="large-heart collection-cover" style="height:130px;width:130px;border-radius:18px;background:var(--accent)">${icon('music')}</div><div><p class="modal-eyebrow">MADE BY YOU</p><h2 id="custom-title">${esc(p.name)}</h2><p>${p.track_count} ${trackWord(p.track_count)}</p></div></div><div class="modal-body"><div class="modal-actions"><button class="pill-button" data-action="play-custom" data-id="${id}">${icon('play')}Play</button><button class="secondary-button" data-action="add-current-custom" data-id="${id}">${icon('plus')}Current track</button></div>${p.tracks.map((id,i)=>trackRow(id,i)).join('')}<p class="playlist-error" role="alert"></p></div></section></div>`,{type:'custom',id});
+  if(!p.tracks_has_more)return;
+  const epoch=state.authEpoch, overlay=state.overlay;
+  const play=overlayRoot.querySelector('[data-action="play-custom"]');
+  play.disabled=true;
+  const status=overlayRoot.querySelector('.playlist-error');
+  status.textContent='Loading all playlist tracks…';
+  try {
+    const next=await favorites.listPages(`/playlists/${id}/tracks`,{},20,p.tracks.length);
+    if(epoch!==state.authEpoch || overlay!==state.overlay || !state.playlists.includes(p))return;
+    p.tracks.push(...next.map(registerAccountTrack));
+    p.tracks_has_more=false;
+    customPlaylist(id);
+  }catch(error){
+    if(epoch===state.authEpoch && overlay===state.overlay)status.textContent=error.message;
+  }
+}
 function trackMenuButtons(id) {
   return `<button class="secondary-button" data-action="queue-track" data-id="${id}">${icon('queue')}Play next</button>
     <button class="secondary-button" data-action="like" data-id="${id}">${icon('heart')}<span class="track-menu-like-label">${state.likes.has(id)?'Remove from Liked Songs':'Add to Liked Songs'}</span></button>
@@ -1404,6 +1443,7 @@ async function downloadFile(button, body, archive=false) {
   const status=button.closest('.row-track-options,.player,.fullscreen-menu-group,.small-modal,#album-tracks,.library-page')
     .querySelector('.download-status');
   if(downloadPending)return;
+  if(archive && body.tracks.length>24){status.textContent='ZIP downloads support up to 24 tracks. Download individual tracks for this album.';return;}
   downloadPending=true;
   const extension=archive?'zip':'mp3';
   button.setAttribute('aria-busy','true');
@@ -1449,12 +1489,13 @@ async function changePlaylist(request) {
   if(alert)alert.textContent='';
   try { await request(epoch); }
   catch(error) { if(epoch===state.authEpoch)playlistError(error.message); }
-  finally { playlistBusy=false; }
+  finally { if(epoch===state.authEpoch)playlistBusy=false; }
 }
 async function readPlaylists(epoch) {
-  const {items}=await favorites.request('/playlists');
+  const items=await favorites.listPages('/playlists',{},10);
   if(epoch!==state.authEpoch)return;
-  state.playlists=items.map(p=>({...p,tracks:p.tracks.map(registerTrack)}));
+  state.playlists=items.filter(p=>/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(p.id))
+    .map(p=>({...p,track_count:p.track_count ?? p.tracks.length, tracks:p.tracks.map(registerAccountTrack)}));
   updateSidebar();
   refreshLibrary();
 }
@@ -1486,19 +1527,48 @@ function createPlaylist(form) {
   });
 }
 function importPlaylists() {
+  if(!canImportPlaylists())return;
+  const user=state.user;
+  const destination=user.username ? `${user.name} (@${user.username})` : user.name;
+  if(!window.confirm(`Import the old playlists from this browser into ${destination}? These playlists have no account information. Continue only if they belong to you.`))return;
   changePlaylist(async epoch=>{
-    const saved=legacyPlaylists(readSaved(legacyPlaylistKey,[]));
-    for(const playlist of saved){
-      const id=await legacyPlaylistId(playlist);
+    if(!navigator.locks)throw new Error('This browser cannot safely lock the local playlists for import.');
+    await navigator.locks.request(legacyPlaylistKey,async()=>{
+      if(epoch!==state.authEpoch || !canImportPlaylists())return;
+      const saved=legacyPlaylists(readSaved(legacyPlaylistKey,[]));
+      if(!saved.length)return;
+      // Keep the destination after partial failure. A different account can only clear the copy.
+      localStorage.setItem(legacyPlaylistOwner,JSON.stringify(user.id));
+      for(const playlist of saved){
+        const id=await legacyPlaylistId(playlist);
+        if(epoch!==state.authEpoch)return;
+        await favorites.request(`/playlists/${id}`,{method:'PUT',body:{
+          name:playlist.name,tracks:playlist.tracks.slice(0,importBatchSize)
+        }});
+        for(let start=importBatchSize;start<playlist.tracks.length;start+=importBatchSize){
+          if(epoch!==state.authEpoch)return;
+          await favorites.request(`/playlists/${id}/tracks`,{method:'POST',
+            body:{tracks:playlist.tracks.slice(start,start+importBatchSize)}});
+        }
+      }
       if(epoch!==state.authEpoch)return;
-      await favorites.request(`/playlists/${id}`,{method:'PUT',body:{name:playlist.name,tracks:playlist.tracks}});
-    }
-    await readPlaylists(epoch);
-    if(epoch!==state.authEpoch)return;
-    forgetSaved(legacyPlaylistKey);
-    state.authError='';
-    renderAccount();
+      forgetSaved(legacyPlaylistKey);
+      if(!hasLegacyPlaylists())forgetSaved(legacyPlaylistOwner);
+      state.authError='';
+      renderAccount();
+      await readPlaylists(epoch);
+    });
   });
+}
+async function discardPlaylists() {
+  if(!hasLegacyPlaylists() || !window.confirm('Delete the old playlists from this browser? Copies already saved to an account will stay there.'))return;
+  const discard=()=>{
+    forgetSaved(legacyPlaylistKey);
+    if(!hasLegacyPlaylists())forgetSaved(legacyPlaylistOwner);
+    renderAccount();
+  };
+  if(navigator.locks)await navigator.locks.request(legacyPlaylistKey,discard);
+  else discard();
 }
 function shuffleArtist() {
   const artist=currentArtist();
@@ -1664,6 +1734,7 @@ const actions={
   logout:logoutAccount,
   'retry-account':loadAccount,
   'import-playlists':importPlaylists,
+  'discard-playlists':discardPlaylists,
   about:()=>smallModal('About OpenMusic',`<p>Search YouTube Music, save liked songs and playlists to your Telegram account.</p>`)
 };
 function setVolume(value) {
@@ -1883,9 +1954,30 @@ document.addEventListener('error', event => {
 
 // Account state never comes from localStorage. Each async read is scoped to a login epoch.
 const favorites = new FavoritesClient(clearAccount);
+const sessionSignal='openmusic:session-changed';
+const sessionChannel=typeof BroadcastChannel==='function' ? new BroadcastChannel(sessionSignal) : null;
+let sessionCheck=false;
+
+function removeOldAccountCache() {
+  try {
+    for(let i=localStorage.length-1;i>=0;i--){
+      const key=localStorage.key(i);
+      if(key?.startsWith('openmusic-home-recommendations:v1:account-') ||
+         key?.startsWith('openmusic-discovery-rotation:account-'))localStorage.removeItem(key);
+    }
+  } catch {}
+}
+function notifySessionChange() {
+  if(sessionChannel)sessionChannel.postMessage('changed');
+  else writeSaved(sessionSignal,crypto.randomUUID());
+}
 function clearAccount() {
   const hadAccount=!!state.user;
   ++state.authEpoch;
+  favorites.reset();
+  playlistBusy=false;
+  state.favoritesBusy=false;
+  library.loadingAccount=false;
   state.user=null;state.playlists=[];state.authError='';state.likes.clear();state.likedAlbums.clear();state.followedArtists.clear();state.favoriteErrors.clear();
   if(hadAccount){
     cancelArtistLoad();artistPages.clear();artistHeaders.clear();artistHistory=[];
@@ -1897,20 +1989,43 @@ function clearAccount() {
     state.current=null;state.position=0;state.loading=false;state.playing=false;
     state.queue=[];state.queuePosition=-1;state.manualQueue.clear();state.radioQueue.clear();state.playbackAlbum=null;
     selectListeningProfile(null);
+    if(shareDialog.open)shareDialog.close();
+    shareUrlInput.value='';
+    shareDialog.querySelector('#share-track').textContent='';
+    for(const [videoId,original] of accountTrackSnapshots){
+      const id=tracksByVideoId.get(videoId)?.id;
+      if(original){tracks[id]=original;tracksByVideoId.set(videoId,original);}
+      else{tracks[id]=null;tracksByVideoId.delete(videoId);}
+    }
+    accountTrackSnapshots.clear();
     renderHomeRepeat();
     renderHomeRecommendations();
     loadHomeRadio();
     if(state.view==='artist')navigate('home');
+    closeAccountMenu(true);
   }
-  favorites.csrf='';
-  if(hadAccount)closeAccountMenu(true);
   if(hadAccount || !state.overlay?.sharedHash)closeOverlay(false);
   renderAccount();refreshFavoritesView();
+}
+function syncAccount() {
+  clearAccount();
+  void loadAccount();
+}
+async function checkSession() {
+  if(sessionCheck || document.hidden || !state.user)return;
+  sessionCheck=true;
+  const epoch=state.authEpoch;
+  try {
+    const {user,csrf_token}=await favorites.probeSession();
+    if(epoch===state.authEpoch && (user.id!==state.user?.id || csrf_token!==favorites.csrf))syncAccount();
+  } catch {
+    if(epoch===state.authEpoch)clearAccount();
+  } finally {sessionCheck=false;}
 }
 function renderAccount() {
   const name=state.user?.name || 'Guest';
   const initial=[...name][0];
-  const avatarUrl=state.user?.avatar;
+  const avatarUrl=safeImage(state.user?.avatar,false);
   const sidebarProfile=document.querySelector('.user-profile');
   const topbarAvatar=document.querySelector('.topbar .profile-avatar');
   document.querySelector('.topbar-auth').hidden=Boolean(state.user);
@@ -1929,7 +2044,7 @@ function renderAccount() {
   sidebarProfile.querySelector('.profile-name').textContent=name;
   for(const avatar of [sidebarProfile.querySelector('.profile-avatar'),topbarAvatar]){
     avatar.textContent=initial;
-    if(typeof avatarUrl==='string' && avatarUrl.startsWith('https://')){
+    if(avatarUrl){
       const photo=document.createElement('img');
       photo.alt='';
       photo.referrerPolicy='no-referrer';
@@ -1943,6 +2058,7 @@ function renderAccount() {
     content.querySelector('#settings-account-name').textContent=name;
     content.querySelector('[data-action="retry-account"]').hidden=!state.user;
     content.querySelector('[data-action="import-playlists"]').hidden=!canImportPlaylists();
+    content.querySelector('[data-action="discard-playlists"]').hidden=!hasLegacyPlaylists();
     content.querySelector('[data-action="login"]').hidden=Boolean(state.user);
   }
   let status=document.querySelector('#account-status');
@@ -1982,7 +2098,7 @@ function refreshFavoriteButtons() {
 async function readFavorites(epoch) {
   const songs=await favorites.list('track');
   if(epoch!==state.authEpoch)return;
-  state.likes=new Set(songs.filter(item=>item.source==='youtube').map(item=>registerTrack({
+  state.likes=new Set(songs.filter(item=>item.source==='youtube').map(item=>registerAccountTrack({
     ...item,video_id:item.source_id
   })));
   refreshFavoritesView();
@@ -1992,18 +2108,14 @@ async function readSavedAlbums(epoch) {
   const items=await favorites.list('album');
   if(epoch!==state.authEpoch)return;
   state.likedAlbums=new Map(items.filter(item=>item.source==='youtube' && /^MPRE[\w-]{3,100}$/.test(item.source_id))
-    .map(item=>[item.source_id,{...item,id:item.source_id,cover:item.cover || placeholderArt,
+    .map(item=>[item.source_id,{...item,id:item.source_id,cover:safeImage(item.cover) || placeholderArt,
       tracks:state.likedAlbums.get(item.source_id)?.tracks || []}]));
 }
 async function readFollowedArtists(epoch) {
   const items=await favorites.listFollows();
   if(epoch!==state.authEpoch)return;
   state.followedArtists=new Map(items.filter(item=>artistBrowseId(item.browse_id))
-    .map(item=>[item.browse_id,{...item,header_image:item.cover}]));
-}
-function savedCover(cover) {
-  if(cover?.startsWith('/assets/'))return '.'+cover;
-  return cover?.startsWith('https://') || cover?.startsWith('./assets/') ? cover : null;
+    .map(item=>[item.browse_id,{...item,header_image:safeImage(item.cover)}]));
 }
 async function changeLibraryFavorite(type,id) {
   if(!state.user){startTelegramLogin();return;}
@@ -2020,11 +2132,11 @@ async function changeLibraryFavorite(type,id) {
     if(album){
       if(removing)await favorites.remove('album','youtube',id);
       else await favorites.save('album','youtube',id,{
-        title:album.title,artist:artistLabel(album),artist_credits:artistCredits(album),cover:savedCover(album.cover)
+        title:album.title,artist:artistLabel(album),artist_credits:artistCredits(album),cover:safeImage(album.cover)
       });
     }else{
       if(removing)await favorites.unfollow(id);
-      else await favorites.follow(id,{name:item.name,cover:savedCover(item.header_image)});
+      else await favorites.follow(id,{name:item.name,cover:safeImage(item.header_image)});
     }
     if(epoch!==state.authEpoch)return;
     if(removing)items.delete(id);
@@ -2036,21 +2148,25 @@ async function changeLibraryFavorite(type,id) {
     refreshLibrary();
   }catch(error){
     if(epoch===state.authEpoch)state.favoriteErrors.set(`${type}:${id}`,error.message);
-  }finally{state.favoritesBusy=false;refreshFavoriteButtons();}
+  }finally{if(epoch===state.authEpoch){state.favoritesBusy=false;refreshFavoriteButtons();}}
 }
 async function loadAccount() {
   if(state.favoritesBusy || playlistBusy)return;
   state.favoritesBusy=true;library.loadingAccount=true;refreshLibrary();refreshFavoriteButtons();
-  await listeningRequests;
-  const epoch=++state.authEpoch;
+  let epoch=state.authEpoch;
   try {
-    const user=await favorites.me();
+    await listeningRequests;
     if(epoch!==state.authEpoch)return;
-    const accountChanged=state.user?.id!==user.id;
-    if(accountChanged){state.playlists=[];state.likes.clear();updateSidebar();}
+    const {user,csrf_token}=await favorites.probeSession();
+    if(epoch!==state.authEpoch)return;
+    if(state.user && (state.user.id!==user.id || favorites.csrf!==csrf_token)){
+      clearAccount();
+      epoch=state.authEpoch;
+      state.favoritesBusy=true;library.loadingAccount=true;
+    }
+    favorites.csrf=csrf_token;
     state.user=user;state.authError='';selectListeningProfile(user);renderAccount();renderHomeRepeat();
-    if(accountChanged)renderHomeRecommendations();
-    refreshLibrary();
+    renderHomeRecommendations();refreshLibrary();
     const results=await Promise.allSettled([readFavorites(epoch),readSavedAlbums(epoch),readFollowedArtists(epoch),
       readPlaylists(epoch),readListening(epoch,user)]);
     if(epoch!==state.authEpoch)return;
@@ -2060,11 +2176,13 @@ async function loadAccount() {
       renderAccount();
     }
   } catch(error) {
-    // An absent/expired session has already cleared account state in the client.
     if(epoch!==state.authEpoch)return;
+    clearAccount();
     state.authError=error.message;renderAccount();
   } finally {
-    state.favoritesBusy=false;library.loadingAccount=false;refreshLibrary();refreshFavoriteButtons();
+    if(epoch===state.authEpoch){
+      state.favoritesBusy=false;library.loadingAccount=false;refreshLibrary();refreshFavoriteButtons();
+    }
   }
 }
 function startTelegramLogin() {
@@ -2074,9 +2192,10 @@ async function logoutAccount() {
   if(!state.user || state.favoritesBusy || playlistBusy)return;
   closeAccountMenu(true);
   state.favoritesBusy=true;refreshFavoriteButtons();
-  try {await listeningRequests;await favorites.logout();clearAccount();}
-  catch(error){state.authError=error.message;renderAccount();}
-  finally{state.favoritesBusy=false;refreshFavoriteButtons();}
+  const epoch=state.authEpoch;
+  try {await listeningRequests;if(epoch!==state.authEpoch)return;await favorites.logout();clearAccount();notifySessionChange();}
+  catch(error){if(epoch===state.authEpoch){state.authError=error.message;renderAccount();}}
+  finally{if(epoch===state.authEpoch){state.favoritesBusy=false;refreshFavoriteButtons();}}
 }
 async function changeFavorite(id) {
   const type='track';
@@ -2095,7 +2214,7 @@ async function changeFavorite(id) {
     await readFavorites(epoch);
   } catch(error) {
     if(epoch===state.authEpoch)state.favoriteErrors.set(`${type}:${id}`,error.message);
-  } finally {state.favoritesBusy=false;refreshFavoriteButtons();}
+  } finally {if(epoch===state.authEpoch){state.favoritesBusy=false;refreshFavoriteButtons();}}
 }
 
 function openContentLocation() {
@@ -2121,5 +2240,21 @@ window.addEventListener('hashchange',openContentLocation);
 if(!isSettingsLocation()){
   if(initialTrack)openContentLocation();
   else if(initialArtist?.name)openArtist(initialArtist.name,initialArtist.browseId);
+}
+removeOldAccountCache();
+if(sessionChannel)sessionChannel.addEventListener('message',syncAccount);
+window.addEventListener('storage',event=>{
+  if(event.key===sessionSignal)syncAccount();
+  if([legacyPlaylistKey,legacyPlaylistOwner].includes(event.key) && state.view==='settings')renderAccount();
+});
+window.addEventListener('focus',checkSession);
+window.addEventListener('pageshow',event=>{if(event.persisted)syncAccount();});
+document.addEventListener('visibilitychange',checkSession);
+setInterval(checkSession,30_000);
+const loginReturn=new URL(location.href);
+if(loginReturn.searchParams.get('session')==='changed'){
+  loginReturn.searchParams.delete('session');
+  history.replaceState(history.state,'',loginReturn);
+  notifySessionChange();
 }
 loadAccount().then(()=>{listeningReady=true;refreshLibrary();renderHomeRepeat();loadHomeRadio();});

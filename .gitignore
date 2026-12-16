@@ -17,3 +17,9 @@ __pycache__/
 .pytest_cache/
 .venv/
 *.py[cod]
+
+# Local database backups
+*.sql.gz
+*.sql.age
+*.sql.gz.age
+openmusic-backup*.sql

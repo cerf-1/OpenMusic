@@ -42,7 +42,7 @@ def maria():
 
 @pytest.fixture(autouse=True)
 def clean():
-    with database() as cursor:
+    with database(migrator=True) as cursor:
         for table in ['artist_follows', 'likes', 'sessions', 'users', 'oauth_states']:
             cursor.execute(f'DELETE FROM {table}')
 
@@ -103,15 +103,16 @@ def test_login_pkce_replay_and_identity(oidc):
     assert len(call['data']['code_verifier']) == 43
     params = begin(client)
     verifier = None
-    with database() as cursor:
+    with database(migrator=True) as cursor:
         cursor.execute('SELECT verifier FROM oauth_states WHERE state_hash=%s', (accounts.digest(params['state'][0]),))
         verifier = cursor.fetchone()['verifier']
     assert params['code_challenge'][0] == base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip('=')
     args = {'state': params['state'][0], 'code': 'new-code'}
     assert client.get('/api/v1/auth/telegram/callback', params=args, follow_redirects=False).status_code == 302
     assert client.get('/api/v1/auth/telegram/callback', params=args, follow_redirects=False).status_code == 401
+    client.headers.pop('X-CSRF-Token')
     assert client.get('/api/v1/auth/me').json()['user']['id'] == user['user']['id']
-    with database() as cursor:
+    with database(migrator=True) as cursor:
         cursor.execute('SELECT token_hash,expires_at FROM sessions')
         rows = cursor.fetchall()
     assert len(rows) == 1 and len(rows[0]['token_hash']) == 32
@@ -129,7 +130,7 @@ def test_invalid_claims(oidc, change):
     args = {'state': params['state'][0], 'code': 'code'}
     assert client.get('/api/v1/auth/telegram/callback', params=args, follow_redirects=False).status_code == 401
     assert client.get('/api/v1/auth/telegram/callback', params=args, follow_redirects=False).status_code == 401
-    with database() as cursor:
+    with database(migrator=True) as cursor:
         cursor.execute('SELECT COUNT(*) n FROM users')
         assert cursor.fetchone()['n'] == 0
 
@@ -161,7 +162,7 @@ def test_forged_token_and_wrong_browser(oidc, monkeypatch):
 def test_expired_state(oidc):
     client = TestClient(app.app)
     params = begin(client)
-    with database() as cursor:
+    with database(migrator=True) as cursor:
         cursor.execute('UPDATE oauth_states SET expires_at=UTC_TIMESTAMP()-INTERVAL 1 SECOND')
     assert client.get('/api/v1/auth/telegram/callback', params={'state':params['state'][0], 'code':'code'}).status_code == 401
 
@@ -224,7 +225,7 @@ def test_likes_isolation_idempotency_and_sessions(oidc):
     assert first.get('/api/v1/auth/me').status_code == 401
     first.cookies.set(settings.SESSION_COOKIE, old_token)
     assert first.get('/api/v1/likes?type=track').status_code == 401
-    with database() as cursor:
+    with database(migrator=True) as cursor:
         cursor.execute('UPDATE sessions SET expires_at=UTC_TIMESTAMP()-INTERVAL 1 SECOND')
     assert other_device.get('/api/v1/auth/me').status_code == 401
 
@@ -301,7 +302,7 @@ def test_callback_query_not_logged():
     import logging
     record = logging.LogRecord('uvicorn.access', logging.INFO, '', 0, '%s - "%s %s HTTP/%s" %d',
                                ('127.0.0.1', 'GET', '/api/v1/auth/telegram/callback?code=secret&state=private', '1.1', 302), None)
-    app.RedactOAuthQuery().filter(record)
+    app.RedactSensitiveTargets().filter(record)
     assert 'secret' not in record.getMessage() and 'private' not in record.getMessage()
 
 
@@ -384,3 +385,53 @@ def test_on_repeat_merges_history_and_counts_distinct_listens(oidc):
     assert [item['video_id'] for item in owner.get(path).json()['on_repeat']] == [track['video_id']]
     assert other.get(path).json() == {'history': {}, 'on_repeat': []}
     assert owner.post(path, json=event, headers={'X-CSRF-Token': ''}).status_code == 403
+
+
+def test_playlist_batch_quota_retry_and_pagination(oidc, monkeypatch):
+    import library
+
+    monkeypatch.setattr(library, 'MAX_PLAYLIST_TRACKS', 6)
+    owner, _ = login(oidc)
+    other, _ = login(oidc, '987654321')
+    url = '/api/v1/playlists/eafc1000-403b-400a-8bae-97f38b32ac23'
+    tracks = [{**BODY, 'video_id': f'{n:011d}'} for n in range(7)]
+    assert owner.put(url, json={'name': 'Ordered', 'tracks': tracks[:4]}).status_code == 204
+    assert owner.post(url + '/tracks', json={'tracks': tracks[3:6]}).status_code == 204
+    assert owner.post(url + '/tracks', json={'tracks': tracks[3:6]}).status_code == 204
+    assert owner.post(url + '/tracks', json={'tracks': tracks[-1:]}).status_code == 409
+    assert other.get(url + '/tracks').status_code == 404
+    [playlist] = owner.get('/api/v1/playlists').json()['items']
+    assert playlist['track_count'] == 6 and playlist['tracks_has_more']
+    page = owner.get(url + '/tracks?limit=2&offset=4').json()
+    assert [track['video_id'] for track in page['items']] == [item['video_id'] for item in tracks[4:6]]
+    assert not page['has_more']
+
+
+def test_retention_physically_removes_inactive_history(oidc):
+    from retention import prune
+
+    owner, _ = login(oidc)
+    begin(owner)
+    path = '/api/v1/listening'
+    track = {**BODY, 'video_id': 'abc12345678'}
+    event = {'id': 'eafc1000-403b-400a-8bae-97f38b32ac23', 'track': track}
+    assert owner.post(path, json=event).status_code == 200
+    user_id = owner.get('/api/v1/auth/me').json()['user']['id']
+    with database(migrator=True) as cursor:
+        cursor.execute('UPDATE oauth_states SET expires_at=UTC_TIMESTAMP()-INTERVAL 1 SECOND')
+        cursor.execute('UPDATE sessions SET expires_at=UTC_TIMESTAMP()-INTERVAL 1 SECOND')
+        old = {'abc12345678': {'track': track, 'lastPlayed': 1000000, 'days': {'1': 1}, 'events': {'1': ['old']}}}
+        cursor.execute('UPDATE listening_profiles SET history=%s WHERE user_id=%s', (json.dumps(old), user_id))
+    prune()
+    with database(migrator=True) as cursor:
+        for query in ('SELECT user_id FROM listening_profiles', 'SELECT token_hash FROM sessions',
+                      'SELECT state_hash FROM oauth_states'):
+            assert cursor.execute(query) == 0
+
+
+def test_read_session_marker_binds_response_to_loaded_account(oidc):
+    owner, _ = login(oidc)
+    other, _ = login(oidc, '987654321')
+    stale = {'X-CSRF-Token': owner.headers['X-CSRF-Token']}
+    assert other.get('/api/v1/likes?type=track', headers=stale).status_code == 401
+    assert other.get('/api/v1/likes?type=track').status_code == 200

@@ -3,8 +3,8 @@ from pathlib import Path
 from database import database
 
 
-def migrate():
-    with database() as cursor:
+def migrate(*, migrator=True):
+    with database(migrator=migrator) as cursor:
         cursor.execute("SELECT GET_LOCK('openmusic_migrations', 15) AS locked")
         if cursor.fetchone()['locked'] != 1:
             raise RuntimeError('Migration lock unavailable')
