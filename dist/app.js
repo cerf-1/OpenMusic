@@ -1734,8 +1734,7 @@ const actions={
   logout:logoutAccount,
   'retry-account':loadAccount,
   'import-playlists':importPlaylists,
-  'discard-playlists':discardPlaylists,
-  about:()=>smallModal('About OpenMusic',`<p>Search YouTube Music, save liked songs and playlists to your Telegram account.</p>`)
+  'discard-playlists':discardPlaylists
 };
 function setVolume(value) {
   state.volume=value;
