@@ -6,7 +6,8 @@ export const legacyListeningKey = user => `openmusic-listening-v1:account-${user
 const imageHosts = new Set([
   'i.ytimg.com', 'yt3.googleusercontent.com', 'lh3.googleusercontent.com', 'lh3.ggpht.com',
   'yt3.ggpht.com', 't.me', 'cdn1.telegram-cdn.org', 'cdn2.telegram-cdn.org',
-  'cdn3.telegram-cdn.org', 'cdn4.telegram-cdn.org', 'cdn5.telegram-cdn.org'
+  'cdn3.telegram-cdn.org', 'cdn4.telegram-cdn.org', 'cdn5.telegram-cdn.org',
+  'cdn1.telesco.pe', 'cdn2.telesco.pe', 'cdn3.telesco.pe', 'cdn4.telesco.pe', 'cdn5.telesco.pe'
 ]);
 
 export const importBatchSize = 8;

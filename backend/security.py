@@ -17,6 +17,7 @@ IMAGE_HOSTS = (
     'lh3.ggpht.com', 'yt3.ggpht.com', 't.me', 'cdn1.telegram-cdn.org',
     'cdn2.telegram-cdn.org', 'cdn3.telegram-cdn.org', 'cdn4.telegram-cdn.org',
     'cdn5.telegram-cdn.org',
+    'cdn1.telesco.pe', 'cdn2.telesco.pe', 'cdn3.telesco.pe', 'cdn4.telesco.pe', 'cdn5.telesco.pe',
 )
 PUBLIC_MEDIA = {
     '/resolve', '/search', '/artist', '/artist/catalog', '/lyrics', '/discovery',

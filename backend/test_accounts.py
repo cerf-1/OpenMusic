@@ -56,7 +56,7 @@ def oidc(monkeypatch):
     public.update(kid='telegram-test', alg='RS256', use='sig')
     claims = {'iss': settings.ISSUER, 'sub': '123456789', 'aud': settings.CLIENT_ID,
               'iat': int(time.time()), 'exp': int(time.time()) + 600, 'name': 'Listener',
-              'preferred_username': 'listener'}
+              'preferred_username': 'listener', 'picture': 'https://cdn4.telesco.pe/file/listener.jpg'}
     calls = []
 
     def exchange(url, **kwargs):
@@ -97,6 +97,7 @@ TRACK = '/api/v1/likes/track/demo/weightless'
 
 def test_login_pkce_replay_and_identity(oidc):
     client, user = login(oidc)
+    assert user['user']['avatar'] == oidc[0]['picture']
     call = oidc[1][0]
     assert call['auth'] == ('12345', 'test-secret')
     assert call['data']['grant_type'] == 'authorization_code'

@@ -1,7 +1,7 @@
-import { accountTrack, legacyListening, legacyListeningKey, legacyPlaylistId, legacyPlaylistKey, legacyPlaylistOwner, legacyPlaylists, importBatchSize, safeImage } from './account-library.js';
+import { accountTrack, legacyListening, legacyListeningKey, legacyPlaylistId, legacyPlaylistKey, legacyPlaylistOwner, legacyPlaylists, importBatchSize, safeImage } from './account-library.js?v=2';
 import { artistBrowseId, artistCredits, artistKey, artistLabel, artistProfile } from './artists.js?v=2';
 import { API_BASE } from './config.js';
-import { FavoritesClient, favoriteIdentity, favoriteMetadata } from './favorites.js?v=4';
+import { FavoritesClient, favoriteIdentity, favoriteMetadata } from './favorites.js?v=5';
 import { createArtworkWave } from './artwork-wave.js?v=9';
 import { AudioEngine, searchTracks, recommendTracks, discoverMusic } from './stream.js?v=15';
 import { discoverySeeds, diversifyByArtist, heardArtists, interleave, rankListening, recordListening } from './recommendations.js';

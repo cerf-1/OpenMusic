@@ -139,22 +139,30 @@ def test_radio_failure_and_empty_result(monkeypatch):
 
 def test_api_accepts_video_id_and_optional_expansion(monkeypatch):
     requests = []
+    seed = {'video_id': 'A1234567890'}
+    expanded = {**seed, 'expanded': True}
+    items = {'items': [{'video_id': 'B1234567890', 'title': 'Recommendation'}]}
 
     def run(query, video_id, *, timeout, recommendation_request):
         assert timeout == 8
         requests.append(recommendation_request)
-        return 'ok', {'items': []}
+        if len(requests) == 1:
+            return 'ok', {'items': []}
+        return 'ok', items
 
     monkeypatch.setattr('app.run_resolve', run)
     with TestClient(app) as client:
-        response = client.post('/api/v1/recommendations', json={'video_id': 'A1234567890'})
+        response = client.post('/api/v1/recommendations', json=seed)
         assert response.status_code == 200
         assert response.json() == {'items': []}
         assert response.headers['cache-control'] == 'no-store'
         assert client.post('/api/v1/recommendations', json={'video_id': 'invalid'}).status_code == 422
-        assert client.post('/api/v1/recommendations', json={'video_id': 'A1234567890', 'expanded': True}).status_code == 200
+        for request in (seed, seed, expanded, expanded):
+            response = client.post('/api/v1/recommendations', json=request)
+            assert response.json() == items
+            assert response.headers['cache-control'] == 'no-store'
         assert client.post('/api/v1/recommendations', json={'video_id': 'A1234567890', 'expanded': 'yes'}).status_code == 422
-    assert requests == [{'video_id': 'A1234567890'}, {'video_id': 'A1234567890', 'expanded': True}]
+    assert requests == [seed, seed, expanded]
 
 
 def test_expanded_radio_requests_and_returns_more_tracks(monkeypatch):
@@ -175,9 +183,11 @@ def test_expanded_radio_requests_and_returns_more_tracks(monkeypatch):
 
 
 def test_discovery_api_validates_album_references(monkeypatch):
-    response = {'artists': [], 'albums': []}
+    response = {'artists': [{'name': 'Artist'}], 'albums': []}
+    requests = []
 
     def run(query, video_id, *, timeout, discovery_request):
+        requests.append(discovery_request)
         assert discovery_request == {'artists': [{'name': 'Artist', 'browse_id': None}],
                                      'album_ids': ['MPREb_release']}
         return 'ok', response
@@ -186,8 +196,12 @@ def test_discovery_api_validates_album_references(monkeypatch):
     with TestClient(app) as client:
         request = {'artists': [{'name': 'Artist'}], 'album_ids': ['MPREb_release']}
         assert client.post('/api/v1/discovery', json=request).json() == response
+        cached = client.post('/api/v1/discovery', json=request)
+        assert cached.json() == response
+        assert cached.headers['cache-control'] == 'no-store'
         request['album_ids'] = ['https://example.org']
         assert client.post('/api/v1/discovery', json=request).status_code == 422
+    assert len(requests) == 1
 
 
 def test_only_linked_album_metadata_is_returned():

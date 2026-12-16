@@ -1,5 +1,5 @@
 import { API_BASE } from './config.js';
-import { safeImage } from './account-library.js';
+import { safeImage } from './account-library.js?v=2';
 
 export class FavoritesClient {
   constructor(onUnauthorized = () => {}) {

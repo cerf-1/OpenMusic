@@ -1,5 +1,6 @@
 """Local API. Each resolve runs in a disposable process with a hard deadline."""
 import asyncio
+import hashlib
 import logging
 import json
 import subprocess
@@ -10,7 +11,7 @@ from collections import OrderedDict
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi import HTTPException
 from pathlib import Path
@@ -211,12 +212,51 @@ class RecommendationRequest(VideoRequest):
     pass
 
 
+DISCOVERY_CACHE_TTL = 15 * 60
+DISCOVERY_CACHE_SIZE = 128
+DISCOVERY_CACHE_ENTRY_BYTES = 256 * 1024
+discovery_cache = OrderedDict()
+pending_discovery = {}
+
+
+async def fetch_discovery_metadata(key, empty, timeout, options):
+    try:
+        kind, result = await media_budget.run(run_resolve, None, None, timeout=timeout, **options)
+        if kind != 'ok':
+            result = empty
+        payload = JSONResponse(result).body
+        if len(payload) <= DISCOVERY_CACHE_ENTRY_BYTES and any(result.get(field) for field in empty):
+            discovery_cache[key] = (time.monotonic() + DISCOVERY_CACHE_TTL, payload)
+            if len(discovery_cache) > DISCOVERY_CACHE_SIZE:
+                discovery_cache.popitem(last=False)
+        return payload
+    finally:
+        pending_discovery.pop(key, None)
+
+
+async def cached_discovery_metadata(*, timeout, empty, **options):
+    # These lookups depend only on public media inputs and never on the user's session.
+    key = hashlib.sha256(json.dumps(options).encode()).digest()
+    cached = discovery_cache.pop(key, None)
+    if cached is not None and cached[0] > time.monotonic():
+        discovery_cache[key] = cached
+        payload = cached[1]
+    else:
+        pending = pending_discovery.get(key)
+        if pending is None:
+            if len(pending_discovery) >= MEDIA_JOBS:
+                raise MediaBusy
+            pending = asyncio.create_task(fetch_discovery_metadata(key, empty, timeout, options))
+            pending_discovery[key] = pending
+        payload = await asyncio.shield(pending)
+    return Response(payload, media_type='application/json', headers={'Cache-Control': 'no-store'})
+
+
 @app.post('/api/v1/recommendations')
 async def recommendations_endpoint(body: RecommendationRequest):
-    kind, result = await media_budget.run(
-        run_resolve, None, None, timeout=8, recommendation_request=body.model_dump(exclude_defaults=True)
+    return await cached_discovery_metadata(
+        timeout=8, empty={'items': []}, recommendation_request=body.model_dump(exclude_defaults=True)
     )
-    return JSONResponse(result if kind == 'ok' else {'items': []}, headers={'Cache-Control': 'no-store'})
 
 
 @app.post('/api/v1/lyrics')
@@ -248,11 +288,9 @@ class DiscoveryRequest(BaseModel):
 
 @app.post('/api/v1/discovery')
 async def discovery_endpoint(body: DiscoveryRequest):
-    empty = {'artists': [], 'albums': []}
-    kind, result = await media_budget.run(
-        run_resolve, None, None, timeout=12, discovery_request=body.model_dump()
+    return await cached_discovery_metadata(
+        timeout=12, empty={'artists': [], 'albums': []}, discovery_request=body.model_dump()
     )
-    return JSONResponse(result if kind == 'ok' else empty, headers={'Cache-Control': 'no-store'})
 
 
 @app.post('/api/v1/artist')
