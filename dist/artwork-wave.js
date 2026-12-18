@@ -94,8 +94,8 @@ export function createArtworkWave(canvas, readState) {
   }
   function paint(now){
     frame=0;if(disposed)return;
+    if(!width||!visible()){last=0;return;}
     const state=readState();
-    if(!visible()){last=0;return;}
     if(now-last<1000/30){frame=requestAnimationFrame(paint);return;}
     const dt=last?Math.min((now-last)/1000,.1):1/30;last=now;
     if(state.track!==previousTrack){previousTrack=state.track;relativeSignal.reset();level=0;bass=0;hit=0;bands.fill(0);}
@@ -123,19 +123,19 @@ export function createArtworkWave(canvas, readState) {
       // The fill fades inward: an erased, feathered rounded rectangle keeps
       // a clear 1.5px breathing space around the cover, even at a strong hit.
       outline(expansion,detail);
-      ctx.fillStyle=`rgba(183,162,232,${energy*.26})`;ctx.fill();
+      ctx.fillStyle=`rgba(255,255,255,${energy*.26})`;ctx.fill();
       ctx.globalCompositeOperation='destination-out';
       ctx.shadowColor='#000';ctx.shadowBlur=5*visualScale;
       ctx.fillStyle='#000';
       ctx.beginPath();ctx.roundRect(pad-1.5,pad-1.5,width-pad*2+3,height-pad*2+3,radius+1.5);ctx.fill();
       ctx.shadowBlur=0;ctx.globalCompositeOperation='source-over';
       // Very small, bounded canvas: glow never repaints the whole player.
-      ctx.shadowColor=`rgba(193,164,240,${energy*.55})`;ctx.shadowBlur=energy*6*visualScale;
+      ctx.shadowColor=`rgba(255,255,255,${energy*.55})`;ctx.shadowBlur=energy*6*visualScale;
       outline(expansion+2*visualScale,Math.min(Math.max(0,pad-6*visualScale-expansion),energy*3*visualScale));
-      ctx.strokeStyle=`rgba(183,162,232,${.05+energy*.22})`;ctx.lineWidth=2*visualScale;ctx.stroke();
+      ctx.strokeStyle=`rgba(255,255,255,${.05+energy*.22})`;ctx.lineWidth=2*visualScale;ctx.stroke();
       ctx.shadowBlur=0;
       outline(expansion,detail);
-      ctx.strokeStyle=`rgba(223,204,250,${.07+energy*.76})`;ctx.lineWidth=(1.3+hit*.65)*visualScale;ctx.stroke();
+      ctx.strokeStyle=`rgba(255,255,255,${.07+energy*.76})`;ctx.lineWidth=(1.3+hit*.65)*visualScale;ctx.stroke();
       // Clip even the contour's glow out of the cover's breathing space.
       ctx.globalCompositeOperation='destination-out';ctx.fillStyle='#000';
       ctx.beginPath();ctx.roundRect(pad-1.5,pad-1.5,width-pad*2+3,height-pad*2+3,radius+1.5);ctx.fill();

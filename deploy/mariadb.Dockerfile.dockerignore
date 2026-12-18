@@ -1,0 +1,3 @@
+*
+!mariadb.Dockerfile
+!mariadb-switch-user

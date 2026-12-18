@@ -1,0 +1,2 @@
+deploy/db-roles.sh text eol=lf
+deploy/mariadb-switch-user text eol=lf

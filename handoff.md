@@ -1,4 +1,8 @@
-# OpenMusic handoff
+# Передача исправлений аудита OpenMusic
+
+Ветка `codex/security-audit-remediation` создана от `main` на `4d074fb`.
+Отчёт проверял `9f8115e`. Исправления учитывают и последующие изменения поиска
+и страниц артистов. Исходный отчёт остался историей проверки. [Отчёт аудита](docs/security-audit-report.md)
 
 ## 2026-11-08 — Preserve player metadata alignment
 
@@ -15,88 +19,80 @@
 - Added `dist/artists.js`, `dist/artists.css`, catalog unit tests and a browser regression script. `npm run check`, `npm test` (21 tests), and `git diff --check` pass. Browser tests cover 1440×900 and 320×568, artist/album/back navigation, playback/pause and queue wrapping, player/fullscreen entry points, keyboard focus/Escape, quick search, pagination, unrelated-artist filtering and service failure/retry. No JavaScript errors. Online responses were mocked.
 - Browser verification: with a local static server running, `python tests/artists.browser.py http://127.0.0.1:4173` (requires Python Playwright and Chromium). An optional second argument saves desktop/mobile screenshots. Preview images are in the current Codex visualization directory as `artist-desktop.png` and `artist-mobile.png`.
 
-## 2026-11-07 — Connected search surface and wider mobile layout
 
-- After Enter, the results meet the input edge with no gap. Both parts share a background and outer border, with a subtle divider and rounded outer corners. The input stays in place.
-- The mobile header hides the breadcrumb and gives the search field the space beside the profile avatar. The attached results can grow to half the viewport height and scroll internally.
-- Verified in Edge at 1440 × 900 and 320 × 568. Checked the flush join, shared background, mobile width and scrolling with ten mocked results. All 18 JavaScript tests, syntax checks and `git diff --check` passed.
+## Статус пунктов аудита
 
-## 2026-11-07 — Stable search field and results on Enter
+| Пункт | Результат |
+| --- | --- |
+| OM-01 · Общая квота | Четыре одновременные операции поиска, resolve, артистов, рекомендаций, discovery и текстов на процесс. Одинаковый поиск разделяет работу. Новая задача при заполнении получает 503, превышение глобальной или клиентской частоты даёт 429. У OAuth start и callback отдельные квоты. Лимиты соединений и backlog заданы для production-прокси и Uvicorn. |
+| OM-02 · Потоки и загрузки | Аудиореле проверяет MIME, Content-Range, размер и каждый редирект. Предел 64 МиБ и 180 секунд с передачей клиенту. MP3 до 48 МиБ, ZIP до 24 треков, 192 МиБ и 120 секунд подготовки. Место удерживается до завершения выдачи. При обрыве, тайм-ауте и после перезапуска временные файлы очищаются. |
+| OM-03 · Компоненты | MariaDB обновлена до 11.4.14 на официальной основе с закреплённым digest. Производный образ обновляет Ubuntu и использует системный `setpriv` вместо Go-бинарника `gosu`. PyJWT закреплён на 2.15.1, python-dotenv на 1.2.2. FFmpeg 8.1.4 и Deno 2.9.9 проверяются при старте production. Устаревший fallback FFmpeg удалён. |
+| OM-04 · Объём запросов и коллекций | Приложение считает до 1 МиБ реально полученных байтов до разбора JSON. У плейлистов и треков есть пагинация, у записей есть квоты и блокировка на владельце. Пакеты импорта содержат до 8 записей, повтор не дублирует данные. Предел времени SQL настроен отдельно для API и миграций. |
+| OM-05 · Исходящий доступ | В production обработчики yt-dlp, Deno, FFmpeg и метаданных выполняются в Bubblewrap с отдельными namespace, очищенным окружением и ограниченным доступом к файлам. Медиапроцесс передаёт CONNECT через Unix-сокет, прокси разрешает заданные хосты и соединяется с проверенным публичным IP. FFmpeg видит рабочий каталог конвертации, принимает локальный файл и использует протокол `file`. У Telegram и аудиореле отключён прокси из окружения. |
+| OM-06 · Роли БД | Мигратор, API и backup используют отдельные учётные записи. API получает операции по нужным таблицам, backup получает чтение постоянных данных. Шлюз Compose привязан к адресу источника в GRANT. На существующей базе широкие старые записи администратор проверяет и отключает при переключении. |
+| OM-07 · Браузер | Семена рекомендаций аккаунта остаются в памяти вкладки. Старый локальный кэш удаляется. При смене сессии очищаются коллекции, личные треки, очередь, окно трека и выполняющиеся чтения. Вкладки получают сигнал о входе и выходе. Сервер сверяет маркер чтения с текущей сессией. |
+| OM-08 · Импорт | Пользователь подтверждает конкретный аккаунт назначения или очищает копию. После начала переноса следующий аккаунт может очистить копию, а продолжить перенос может выбранный аккаунт. Локальные данные старого формата изначально не содержат владельца, поэтому интерфейс явно просит подтверждение принадлежности. |
+| OM-09 · Заголовки | Приложение ставит CSP, запрет framing, nosniff, no-referrer и HSTS в production. Swagger, ReDoc и OpenAPI в production закрыты. Для обложек и аватаров действует список хостов. Пример nginx задаёт заголовки и для собственных ошибок. |
+| OM-10 · Backup и секреты | Скрипт шифрует дамп age, исключает сессии и OAuth state, пишет в закрытый каталог и удаляет копии старше семи дней после успешного дампа. Для восстановления описана обязательная очистка авторизации. Режим локального `.env` установлен в `0600`. |
+| OM-11 · Физическое удаление | Таймер раз в 30 минут удаляет истёкшие сессии и OAuth state и чистит 30-дневное окно истории, включая профили неактивных аккаунтов. |
+| OM-12 · Sites | Frontend релиза использует API того же origin. `deploy/release-manifest.py` сверяет дерево статики с коммитом и формирует SHA-256 по файлам. Публичная публикация версии 21 остаётся внешним пунктом до переключения единого HTTPS origin и проверки скачанного артефакта. |
 
-- The header uses a single search input. Its 48 px height, 24 px radius and position stay the same when focused, filled or submitted. Ctrl+K / ⌘K focuses the field.
-- Enter submits the query and opens a separate list directly below the field. On mobile the list extends left to give track names room. Its short entrance animation respects reduced motion. Editing or clearing the query dismisses the list and cancels its request.
-- YouTube results use the existing cache and pagination. If the service returns no results or is unavailable, matching OpenMusic tracks appear when available. Selecting a track starts playback in the current view.
-- Updated the header markup in `dist/index.html`, styles in `dist/quick-search.css` and search handling in `dist/app.js`.
-- `npm run check`, all 18 JavaScript tests and `git diff --check` passed. Edge checks at 1440 × 900 and 320 × 568 covered stable field geometry, submission, pagination, clearing, Escape and playback of a local result. YouTube scenarios used mocked API responses.
+## Проверки на стенде
 
-## 2026-11-06 — Quick search in the top bar
+- **Backend.** 69 тестов прошли на собранной MariaDB 11.4.14 с отдельными
+  ролями API и мигратора. Проверены JWT с тестовыми ключами, повтор callback,
+  изоляция аккаунтов, отказ при устаревшем маркере сессии, лимиты запросов,
+  повтор импорта и удаление истории неактивного аккаунта. Миграции применены
+  к пустой схеме и повторно запущены. [Тесты API](backend/test_accounts.py)
+- **Браузер.** `npm run check`, все 5 файлов `npm test` и сценарии Chromium
+  для аккаунта, библиотеки и рекомендаций прошли. Тест библиотеки проверяет,
+  что при смене аккаунта в другой вкладке и ответах 503 старая библиотека
+  исчезает. [Сценарий библиотеки](tests/library-ui.mjs)
+- **HTTPS и медиа.** На локальном nginx с тестовым сертификатом проверены
+  заголовки для HTML, API и ответа прокси 413, закрытие `/docs`, реальный
+  YouTube resolve 200 и Range 206 с 4096 байтами. FFmpeg 8.1.4 закодировал
+  синтетическое аудио в production-профиле Bubblewrap. ZIP с публичным треком
+  вернул 200 и прошёл проверку целостности. Первый прямой запрос MP3 вернул 502
+  при загрузке трека, повтор вернул 200 с валидным MP3. После выдачи временные
+  каталоги удалены. [Пример nginx](deploy/nginx-openmusic.conf)
+- **Восстановление.** Копия age из одноразовой базы успешно прочитана в
+  отдельную пустую схему. Синтетический пользователь восстановлен, обе
+  таблицы авторизации пусты. Роль backup получила отказ при чтении sessions.
+  [Сценарий резервного копирования](deploy/backup.sh)
+- **Компоненты.** Trivy 0.77.0 от 15 декабря проверил `linux/amd64`.
+  Официальный 11.4.14 показал 2 HIGH в Ubuntu и 1 CRITICAL плюс 25 HIGH в
+  `gosu`. Производный образ показал **0 CRITICAL, 0 HIGH, 55 MEDIUM и 8 LOW**.
+  Просканированный локальный manifest digest
+  `sha256:b695f702ab82ac05acf37ed91d122a9a06d0173f0b509f4f84c070d8fe155d14`.
+  Пакеты Ubuntu обновляются при сборке, поэтому для выпуска проверяйте
+  итоговый digest. [MariaDB 11.4.14](https://mariadb.org/mariadb/all-releases/)
+  [FFmpeg Security](https://ffmpeg.org/security.html) [PyJWT](https://github.com/jpadilla/pyjwt/releases)
 
-- The upper-right search button and Ctrl+K / ⌘K expand the header control into a single surface with the input and results separated by a thin line. On mobile it spans the width of the header. The sidebar and mobile navigation still open the full Search page.
-- An empty field shows three suggested tracks. Typing suggests up to five OpenMusic tracks by title, artist, album or genre. Enter or the arrow at the end of the field queries YouTube through the existing backend. Results, pagination, empty states and retry feedback stay in the panel.
-- Choosing a result plays it in the existing player and uses the displayed results as its queue. Escape restores focus to the search button; clicking or tabbing outside closes the panel.
-- `dist/index.html` contains the panel and cache version updates; `dist/quick-search.css` handles its layout; `dist/app.js` handles focus, playback and requests. Both search interfaces share the same result cache and track registration. Editing or dismissing the quick search cancels its pending request.
-- Online results require the API origin configured in `dist/config.js`. OpenMusic suggestions are available without the backend.
-- Validation: `npm run check`, all 18 JavaScript tests, and `git diff --check` passed.
-- Checked in Edge at 1440 × 900 and 320 × 568. Verified that the expanded surface aligns with the desktop trigger, fits the mobile header, and supports keyboard shortcuts, dismissal, clearing, local playback, and the shared cache. YouTube scenarios used mocked API responses.
+## Развёртывание
 
-## 2026-11-03 — Fullscreen redesign
+1. Соберите образ MariaDB из `deploy/mariadb.Dockerfile`, просканируйте
+   его и закрепите digest в реестре развёртывания. Проверьте копию на отдельном
+   томе до обновления действующей базы. [Dockerfile](deploy/mariadb.Dockerfile)
+2. Создайте раздельные пароли. На текущем томе после остановки API выполните
+   `docker compose exec -T mariadb sh /docker-entrypoint-initdb.d/10-openmusic-roles.sh bootstrap`.
+   Затем выполните `python backend/migrate.py` с учётной записью мигратора и
+   `docker compose exec -T mariadb sh /docker-entrypoint-initdb.d/10-openmusic-roles.sh grant`.
+   Сверьте `SHOW GRANTS` трёх ролей и отключите прежнего пользователя с правом
+   `ALL` и широким источником после успешной проверки новой роли. Проверьте
+   и доступность MariaDB снаружи хоста. [Настройка ролей](deploy/db-roles.sh)
+3. Разместите backend и `dist/` одного коммита за единым HTTPS origin.
+   Установите systemd unit и таймер, проверьте наличие ограниченного tmpfs,
+   разрешённого Bubblewrap и двух закреплённых медиабинарников. Настройте
+   nginx на действующий сертификат и домен. Включите backup под отдельной
+   ролью, проверьте шифрование, ACL, удаление и восстановление. [Инструкция](README.md)
+4. Сформируйте манифест публикации командой
+   `python deploy/release-manifest.py HEAD --verify-dist dist`. После публикации
+   сопоставьте выгрузку статики с манифестом и проверьте Network в авторизованном
+   браузере. Вход и библиотека должны обращаться к API того же origin.
+   Старую публикацию Sites снимите либо переключите после готовности нового origin.
 
-### Request and constraints
-
-Rebuild fullscreen around the supplied Spotify reference: a large centered cover, title and artist beneath it, a quiet background, and minimal chrome. Preserve the existing bottom player. Move its audio wave to the fullscreen cover while fullscreen is open.
-
-### Implemented
-
-- Replaced the old two-column listening room, rotated cover, circular visualizer, slogans, and duplicate playback/volume/timeline controls with one centered artwork stage.
-- Kept only the collection/search source, queue shortcut, and exit button in the fullscreen header.
-- Title wraps to at most two lines; artist truncates to one line. Full text remains in the DOM and native title tooltip. Both sit below the cover, outside the wave's bounds. Very short viewports can scroll the artwork area.
-- The original bottom player's markup, material, controls, dimensions, padding, colors and placement remain intact. Fullscreen only keeps it visible and above the artwork stage. A scoped stable scrollbar gutter prevents its width from jumping when page scrolling is locked.
-- `createFullscreenLayout` measures the real player footprint with ResizeObserver and window resize, including the existing mobile bottom offset. The fullscreen panel ends 12px above it.
-- Reused `createArtworkWave` for the large cover, with the existing relative FFT/waveform response, silence gate, volume compensation and reduced-motion handling. The small wave is hidden and stops rendering in fullscreen; it resumes when fullscreen closes. The old synthetic circular visualizer was removed.
-- Playback, volume and track changes wake the fullscreen wave and update metadata. Closing/replacing the overlay destroys its wave and layout observers.
-- Background navigation is inert while fullscreen is open; keyboard focus includes the persistent bottom player. Escape, the exit control, and the player artwork/fullscreen action close fullscreen and restore focus.
-- Updated module/style cache versions in `dist/index.html` and `dist/app.js`.
-
-### Files
-
-- `dist/app.js`: fullscreen structure, metadata sync, overlay cleanup, wave wakeups, keyboard scope and fullscreen toggle.
-- `dist/fullscreen.css`: fullscreen-only layout and visibility rules; retain the small pre-existing player entry-point rules at the top.
-- `dist/fullscreen.js`: player clearance and background inert lifecycle.
-- `dist/artwork-wave.js`: allow the shared renderer to operate on the fullscreen canvas.
-- `dist/index.html`: cache versions only; player markup unchanged.
-
-### Validation
-
-- Syntax checks for app, fullscreen and artwork wave modules; existing package syntax checks.
-- Existing `tests/artwork-wave.test.js` and `tests/stream.test.js` pass.
-- Browser checks at desktop 1440×1000, mobile 390×844 and 320×568: artwork/details remain above the player; no horizontal overflow at the narrowest size.
-- Compared player DOM and computed styling before/after opening fullscreen: styling and markup match. After preserving the scrollbar gutter, its bounding rectangle also matches exactly.
-- Exercised playback/pause, next track with synchronized title/artist, queue opening, Escape and repeated fullscreen action. No browser console errors in the final interaction checks.
-- Observed live fullscreen wave measurements while the small wave remained stopped.
-- Preview images in the parent workspace: `openmusic-fullscreen-clean-desktop.png`, `openmusic-fullscreen-clean-mobile.png`.
-
-### Repository state
-
-Work is in the nested `openmusic` Git repository. `tests/audio-analysis.browser.html` was already staged before this task and is deliberately excluded from the fullscreen commit. No deployment was requested or performed.
-
-## 2026-11-03 — Centered metadata and proportional fullscreen wave
-
-- Centered title and artist beneath the cover.
-- Reduced desktop cover size by about 22% and mobile cover size by about 14–18%, depending on the limiting viewport dimension. At 1440×1000 the cover is now approximately 459px instead of 589px.
-- Fullscreen wave canvas now extends 18% of the cover size on each side. Displacement, spectral detail, stroke width and glow scale from cover width / 80; mini-player rendering keeps scale 1 and its original constants/appearance.
-- Reserved proportional space above the cover and between cover and metadata so the complete wave canvas remains clear of the text.
-- Checked live audio on desktop 1440×1000 and mobile 390×844 / 320×568. At the smallest size, wave bounds end at y≈279, metadata starts at y≈293 and ends at y≈350, and the player starts at y=410. No horizontal overflow or console errors.
-- Existing artwork-wave and stream tests pass; JavaScript syntax and diff whitespace checks pass.
-- Updated previews: `../openmusic-fullscreen-scaled-wave-desktop.png` and `../openmusic-fullscreen-scaled-wave-mobile.png`.
-- Lower player layout and styling remain unchanged. The previously staged audio-analysis browser test remains outside this commit.
-
-## 2026-11-04 — Fullscreen navigation and player utility alignment
-
-- Replaced the fullscreen source label (`Search results`, collection name, etc.) with an accessible Back button that closes fullscreen and restores focus.
-- Removed the duplicate queue and exit controls from the **upper right**, per the user's correction; the bottom player keeps both actions.
-- Grouped queue/fullscreen controls with a 4px gap, retaining the existing separation from volume. Matched fullscreen to queue's 44×44 target, centered 20px SVG, muted color, transparent background and hover treatment; reduced the four-corner path to comparable visual bounds.
-- Updated app/style cache versions.
-- Validation: browser at desktop 1280×720 and mobile 390×844; Back closes fullscreen and restores focus, repeated fullscreen entry and bottom queue action work, no console errors or mobile horizontal overflow. Measured both bottom utility targets at 44×44, both SVGs at 20×20 with identical vertical bounds and a 4px inter-button gap. `git diff --check` passes.
-- Previews: `../openmusic-fullscreen-navigation-desktop.png`, `../openmusic-fullscreen-navigation-mobile.png`.
-- User requested committing and pushing these UI changes to `origin/main`. No deployment requested.
-- Existing staged `tests/audio-analysis.browser.html` is unrelated and remains untouched.
+Для production-приёмки нужны фактический HTTPS origin, настройки прокси,
+действующие GRANT, данные о хранилище копий и выгрузка Sites. Сквозной вход
+нужно проверить с тестовым ботом и двумя Telegram-аккаунтами. Перед
+переключением трафика проверьте поиск, resolve, поток 206, MP3 и ZIP на этом
+origin. Проверка манифеста отклонила старый коммит Sites с loopback API.

@@ -1,0 +1,24 @@
+CREATE TABLE IF NOT EXISTS playlists (
+ user_id BIGINT UNSIGNED NOT NULL,
+ id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+ name VARCHAR(50) NOT NULL,
+ created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+ PRIMARY KEY (user_id, id),
+ FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS playlist_tracks (
+ position BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+ user_id BIGINT UNSIGNED NOT NULL,
+ playlist_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+ video_id CHAR(11) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+ metadata JSON NOT NULL,
+ UNIQUE KEY playlist_video (user_id, playlist_id, video_id),
+ FOREIGN KEY (user_id, playlist_id) REFERENCES playlists(user_id, id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS listening_profiles (
+ user_id BIGINT UNSIGNED NOT NULL PRIMARY KEY,
+ history JSON NOT NULL,
+ FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
