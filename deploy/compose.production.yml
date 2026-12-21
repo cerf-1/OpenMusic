@@ -1,0 +1,49 @@
+services:
+  backend:
+    build:
+      target: production
+    env_file:
+      - ${OPENMUSIC_API_ENV_FILE:-/etc/openmusic/api.env}
+    environment:
+      # The base Compose file sets DB_HOST and DB_PORT for the internal network.
+      OPENMUSIC_DENO: /usr/local/bin/deno
+      OPENMUSIC_FFMPEG: /usr/local/bin/ffmpeg
+      PYTHONDONTWRITEBYTECODE: "1"
+    volumes:
+      - type: bind
+        source: ${OPENMUSIC_DENO_HOST:-/usr/local/bin/deno}
+        target: /usr/local/bin/deno
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${OPENMUSIC_FFMPEG_HOST:-/usr/local/bin/ffmpeg}
+        target: /usr/local/bin/ffmpeg
+        read_only: true
+        bind:
+          create_host_path: false
+    command: >-
+      python -m uvicorn --app-dir backend app:app --host 0.0.0.0 --port 8000
+      --workers 1 --limit-concurrency 128 --backlog 64 --timeout-keep-alive 5
+      --proxy-headers --forwarded-allow-ips ${DB_CLIENT_HOST:-172.30.94.1} --no-access-log
+    depends_on:
+      mariadb:
+        condition: service_healthy
+    init: true
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 3g
+    pids_limit: 128
+    cpus: 3
+    ulimits:
+      nofile: 1024
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=128m,mode=1777
+      - /var/spool/openmusic:rw,nosuid,nodev,noexec,size=768m,mode=1777
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/', timeout=3).close()"]
+      interval: 5s
+      timeout: 5s
+      retries: 12

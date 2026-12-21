@@ -9,15 +9,14 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import time
-import urllib.error
-import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG = Path('/etc/openmusic')
 SYSTEMD_DIR = Path('/etc/systemd/system')
 NGINX_CONFIG = Path('/etc/nginx/conf.d/openmusic.conf')
 PASSWORDS = ('DB_PASSWORD', 'DB_MIGRATION_PASSWORD', 'DB_BACKUP_PASSWORD', 'DB_ROOT_PASSWORD')
+DB_ROLES = '/docker-entrypoint-initdb.d/10-openmusic-roles.sh'
+LEGACY_API = 'openmusic.service'
 
 
 def run(*args, **kwargs):
@@ -71,6 +70,21 @@ def nginx_config(domain, cert, key):
             .replace('/etc/openmusic/tls/privkey.pem', key))
 
 
+def compose_command():
+    command = ['docker', 'compose', '-f', 'compose.yml', '-f', 'deploy/compose.production.yml']
+    runtime = CONFIG / 'compose.runtime.yml'
+    if runtime.is_file():
+        command.extend(('-f', str(runtime)))
+    return command
+
+
+def deployment_env(values):
+    env = {key: value for key, value in os.environ.items()
+           if not key.startswith(('DB_', 'TELEGRAM_', 'OPENMUSIC_')) and key != 'APP_ENV'}
+    env.update(values, OPENMUSIC_API_ENV_FILE=str(CONFIG / 'api.env'))
+    return env
+
+
 def check(args):
     if not re.fullmatch(r'(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}', args.domain):
         raise ValueError('--domain must be a DNS hostname, e.g. music.example.com')
@@ -83,8 +97,6 @@ def check(args):
     for command in ('docker', 'nginx', 'systemctl', 'curl', 'openssl', 'useradd'):
         if not shutil.which(command):
             raise ValueError(f'Missing prerequisite: {command}; see DEPLOY.md')
-    if not Path('/usr/bin/bwrap').is_file():
-        raise ValueError('Install Bubblewrap at /usr/bin/bwrap')
     for name, version, option in (('deno', '2.9.9', '--version'), ('ffmpeg', '8.1.4', '-version')):
         binary = getattr(args, name)
         output = subprocess.check_output([binary, option], text=True, stderr=subprocess.DEVNULL)
@@ -112,6 +124,8 @@ def check(args):
 
 
 def verify(domain):
+    compose = compose_command()
+    env = deployment_env(read_env(ROOT / '.env'))
     # Exercise local nginx with the public hostname and normal TLS verification,
     # even on hosts without hairpin routing to their public IP.
     base = ['curl', '--silent', '--show-error', '--max-time', '10', '--noproxy', '*',
@@ -120,8 +134,12 @@ def verify(domain):
         code = subprocess.check_output(base + ['-o', '/dev/null', '-w', '%{http_code}', f'https://{domain}{path}'], text=True)
         if code != expected:
             raise ValueError(f'HTTPS {path}: expected {expected}, got {code}')
-    run('systemctl', 'is-active', '--quiet', 'openmusic.service', 'openmusic-retention.timer')
-    run('docker', 'compose', 'exec', '-T', 'mariadb', 'healthcheck.sh', '--connect', '--innodb_initialized')
+    run('systemctl', 'is-active', '--quiet', 'openmusic-retention.timer')
+    run(*compose, 'exec', '-T', 'mariadb', 'healthcheck.sh', '--connect', '--innodb_initialized', env=env)
+    run(*compose, 'exec', '-T', '-w', '/app/backend', 'backend', 'python', '-c',
+        'from database import database\n'
+        'with database() as connection, connection.cursor() as cursor:\n'
+        '    cursor.execute("SELECT id FROM users LIMIT 1")', env=env)
     print(f'Deployed: https://{domain}', flush=True)
 
 
@@ -137,6 +155,8 @@ def install(args):
         if previous.get('PUBLIC_ORIGIN') != f'https://{args.domain}' or previous.get('DB_PASSWORD') != values['DB_PASSWORD']:
             raise ValueError('Existing api.env differs: use the documented manual update procedure')
     values['APP_ENV'] = 'development'
+    values.update(OPENMUSIC_DENO_HOST=Path(args.deno).resolve().as_posix(),
+                  OPENMUSIC_FFMPEG_HOST=Path(args.ffmpeg).resolve().as_posix())
     write_env(ROOT / '.env', values)
     CONFIG.mkdir(mode=0o750, parents=True, exist_ok=True)
     api = {key: value for key, value in values.items() if key in (
@@ -144,7 +164,7 @@ def install(args):
     origin = f'https://{args.domain}'
     api.update(APP_ENV='production', PUBLIC_ORIGIN=origin, FRONTEND_URL=origin,
                ALLOWED_ORIGINS=origin, TELEGRAM_CALLBACK_URL=origin + '/api/v1/auth/telegram/callback',
-               OPENMUSIC_DENO=args.deno, OPENMUSIC_FFMPEG=args.ffmpeg)
+               OPENMUSIC_DENO=values['OPENMUSIC_DENO_HOST'], OPENMUSIC_FFMPEG=values['OPENMUSIC_FFMPEG_HOST'])
     # Preserve credentials configured directly in the service environment on retry.
     if api_path.exists():
         for key in ('TELEGRAM_CLIENT_ID', 'TELEGRAM_CLIENT_SECRET'):
@@ -155,29 +175,35 @@ def install(args):
     run('python3', '-m', 'venv', '.venv')
     python = str(ROOT / '.venv/bin/python')
     run(python, '-m', 'pip', 'install', '-r', 'backend/requirements.txt')
-    # Clear inherited application settings: a caller's shell must not redirect migrations.
-    env = {key: value for key, value in os.environ.items()
-           if not key.startswith(('DB_', 'TELEGRAM_', 'OPENMUSIC_')) and key != 'APP_ENV'}
-    env.update(values)
-    run('docker', 'compose', 'build', 'mariadb', env=env)
-    run('docker', 'compose', 'up', '-d', '--wait', '--wait-timeout', '120', '--no-build', 'mariadb', env=env)
+    compose = compose_command()
+    env = deployment_env(values)
+    run(*compose, 'config', '--quiet', env=env)
+    run(*compose, 'build', 'mariadb', 'backend', env=env)
+    run(*compose, 'up', '-d', '--wait', '--wait-timeout', '120', '--no-build', 'mariadb', env=env)
     run(python, 'backend/migrate.py', env=env)
-    run('docker', 'compose', 'exec', '-T', 'mariadb', 'sh', '/docker-entrypoint-initdb.d/10-openmusic-roles.sh', 'grant', env=env)
-    for name in ('openmusic.service', 'openmusic-retention.service', 'openmusic-retention.timer'):
+    run(*compose, 'exec', '-T', 'mariadb', 'sh', DB_ROLES, 'grant', env=env)
+    run(*compose, 'exec', '-T', 'mariadb', 'sh', DB_ROLES, 'grant-backend', env=env)
+    for name in ('openmusic-retention.service', 'openmusic-retention.timer'):
         shutil.copyfile(ROOT / 'deploy' / name, SYSTEMD_DIR / name)
     run('systemctl', 'daemon-reload')
-    run('systemctl', 'enable', '--now', 'openmusic.service', 'openmusic-retention.timer')
-    run('systemctl', 'restart', 'openmusic.service')
-    # Startup includes a real media sandbox probe under the service restrictions.
-    for _ in range(30):
-        try:
-            with urllib.request.urlopen('http://127.0.0.1:8000/', timeout=2) as response:
-                if response.status == 200:
-                    break
-        except (OSError, urllib.error.URLError):
-            time.sleep(1)
-    else:
-        raise ValueError('API did not start; run journalctl -u openmusic.service -n 100 --no-pager')
+    legacy_active = subprocess.run(['systemctl', 'is-active', '--quiet', LEGACY_API]).returncode == 0
+    if legacy_active:
+        run('systemctl', 'stop', LEGACY_API)
+    try:
+        run(*compose, 'up', '-d', '--wait', '--wait-timeout', '120', '--no-build', '--no-deps', 'backend', env=env)
+        configure_nginx(args)
+        run('systemctl', 'enable', '--now', 'openmusic-retention.timer')
+        verify(args.domain)
+    except (OSError, ValueError, subprocess.CalledProcessError):
+        if legacy_active:
+            run(*compose, 'stop', 'backend', env=env)
+            run('systemctl', 'start', LEGACY_API)
+        raise
+    if legacy_active or (SYSTEMD_DIR / LEGACY_API).is_file():
+        run('systemctl', 'disable', LEGACY_API)
+
+
+def configure_nginx(args):
     target = NGINX_CONFIG
     previous_nginx = target.read_text() if target.exists() else None
     atomic_write(target, nginx_config(args.domain, args.cert, args.key))
@@ -191,7 +217,6 @@ def install(args):
         raise
     run('systemctl', 'enable', '--now', 'nginx')
     run('systemctl', 'reload', 'nginx')
-    verify(args.domain)
 
 
 def main():

@@ -12,6 +12,7 @@ services:
       OPENMUSIC_BACKUP_USER: ${DB_BACKUP_USER:-openmusic_backup}
       OPENMUSIC_BACKUP_PASSWORD: ${DB_BACKUP_PASSWORD:?Set DB_BACKUP_PASSWORD in .env}
       OPENMUSIC_DB_CLIENT_HOST: ${DB_CLIENT_HOST:-172.30.94.1}
+      OPENMUSIC_DB_BACKEND_HOST: ${DB_BACKEND_HOST:-172.30.94.2}
       MARIADB_ROOT_HOST: localhost
       MARIADB_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:?Set DB_ROOT_PASSWORD in .env}
     ports:
@@ -20,7 +21,8 @@ services:
       - mariadb_data:/var/lib/mysql
       - ./deploy/db-roles.sh:/docker-entrypoint-initdb.d/10-openmusic-roles.sh:ro
     networks:
-      - database
+      database:
+        ipv4_address: ${DB_SERVER_HOST:-172.30.94.3}
     healthcheck:
       test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
       interval: 5s
@@ -37,7 +39,7 @@ services:
     - "127.0.0.1:8000:8000"
     networks:
       database:
-        ipv4_address: 172.30.94.2
+        ipv4_address: ${DB_BACKEND_HOST:-172.30.94.2}
 
 volumes:
   mariadb_data:

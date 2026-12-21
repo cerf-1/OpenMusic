@@ -1,6 +1,7 @@
 """Deployment regression tests without root, Docker or host mutations."""
 import argparse
 import importlib.util
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -21,7 +22,7 @@ class DeploymentTests(unittest.TestCase):
         (self.root / 'etc').mkdir()
         (self.root / 'units').mkdir()
         original = installer.ROOT
-        for name in ('nginx-openmusic.conf', 'openmusic.service', 'openmusic-retention.service', 'openmusic-retention.timer'):
+        for name in ('nginx-openmusic.conf', 'openmusic-retention.service', 'openmusic-retention.timer'):
             (self.root / 'deploy' / name).write_text((original / 'deploy' / name).read_text())
         (self.root / '.env.example').write_text((original / '.env.example').read_text())
         for name, value in (('ROOT', self.root), ('CONFIG', self.root / 'etc'),
@@ -32,12 +33,10 @@ class DeploymentTests(unittest.TestCase):
         self.args = argparse.Namespace(domain='music.test', cert='/cert.pem', key='/key.pem',
                                        deno='/usr/local/bin/deno', ffmpeg='/usr/local/bin/ffmpeg')
 
-    def install(self, run=None):
+    def install(self, run=None, legacy_active=False):
         with patch.object(installer, 'run', run or MagicMock()), \
-             patch.object(installer.subprocess, 'run'), \
-             patch.object(installer.urllib.request, 'urlopen') as request, \
+             patch.object(installer.subprocess, 'run', return_value=MagicMock(returncode=0 if legacy_active else 1)), \
              patch.object(installer, 'verify') as verify:
-            request.return_value.__enter__.return_value.status = 200
             installer.install(self.args)
             return verify
 
@@ -52,8 +51,9 @@ class DeploymentTests(unittest.TestCase):
         self.assertNotIn('DB_ROOT_PASSWORD', api)
         self.assertNotIn('DB_MIGRATION_PASSWORD', api)
         self.assertNotIn('DB_BACKUP_PASSWORD', api)
-        self.assertEqual(api_path.stat().st_mode & 0o777, 0o600)
-        self.assertEqual((self.root / '.env').stat().st_mode & 0o777, 0o600)
+        if os.name == 'posix':
+            self.assertEqual(api_path.stat().st_mode & 0o777, 0o600)
+            self.assertEqual((self.root / '.env').stat().st_mode & 0o777, 0o600)
         api['TELEGRAM_CLIENT_SECRET'] = 'preserve-me'
         installer.write_env(api_path, api)
         self.install()
@@ -92,11 +92,38 @@ class DeploymentTests(unittest.TestCase):
             installer.read_env(path)
 
     def test_verify_requires_expected_http_statuses(self):
+        installer.write_env(self.root / '.env', {})
         with patch.object(installer.subprocess, 'check_output', side_effect=['200', '404', '503']), \
              patch.object(installer, 'run') as run:
             with self.assertRaisesRegex(ValueError, 'expected 401, got 503'):
                 installer.verify('music.test')
             run.assert_not_called()
+
+    def test_install_grants_container_access_before_switching_backend(self):
+        run = MagicMock()
+        self.install(run, legacy_active=True)
+        commands = [call.args for call in run.call_args_list]
+        compose = tuple(installer.compose_command())
+        grant = commands.index((*compose, 'exec', '-T', 'mariadb', 'sh', installer.DB_ROLES, 'grant-backend'))
+        stop = commands.index(('systemctl', 'stop', installer.LEGACY_API))
+        start = commands.index((*compose, 'up', '-d', '--wait', '--wait-timeout', '120',
+                                '--no-build', '--no-deps', 'backend'))
+        disable = commands.index(('systemctl', 'disable', installer.LEGACY_API))
+        self.assertLess(grant, stop)
+        self.assertLess(stop, start)
+        self.assertLess(start, disable)
+        self.assertFalse((self.root / 'units' / installer.LEGACY_API).exists())
+
+    def test_failed_backend_start_restores_active_legacy_service(self):
+        def fail_backend(*args, **kwargs):
+            if '--no-deps' in args:
+                raise subprocess.CalledProcessError(1, args)
+
+        run = MagicMock(side_effect=fail_backend)
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.install(run, legacy_active=True)
+        self.assertEqual(run.call_args_list[-2].args, (*installer.compose_command(), 'stop', 'backend'))
+        self.assertEqual(run.call_args.args, ('systemctl', 'start', installer.LEGACY_API))
 
 
 if __name__ == '__main__':

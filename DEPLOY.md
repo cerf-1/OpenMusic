@@ -1,12 +1,13 @@
 # Развёртывание OpenMusic
 
-Инструкция рассчитана на один Linux-сервер с systemd. Nginx принимает HTTPS и передаёт запросы Uvicorn на `127.0.0.1:8000`. Uvicorn обслуживает API и готовую статику из `dist/`. MariaDB работает в Docker Compose и публикует порт только на loopback.
+Инструкция рассчитана на один Linux-сервер с systemd. Backend и MariaDB работают в Docker Compose. Nginx принимает HTTPS и передаёт запросы backend на `127.0.0.1:8000`. Backend обслуживает API и готовую статику из `dist/`. Плановая очистка данных запускается таймером systemd на хосте.
 
 ## Быстрый деплой: две команды, около 5 минут
 
 Автоматический путь — **первое развёртывание на подготовленном Linux-сервере**.
-Скрипт создаёт пароли, устанавливает Python-зависимости, поднимает MariaDB,
-применяет миграции и права, настраивает systemd, retention и nginx, проверяет HTTPS.
+Скрипт создаёт пароли, собирает образы, поднимает MariaDB, запускает миграции
+и выдаёт права, запускает контейнер backend, настраивает таймер очистки и nginx,
+проверяет HTTPS и подключение backend к БД.
 Node.js и сборка фронтенда не нужны: `dist/` включён в репозиторий.
 Без Telegram credentials сайт работает в гостевом режиме.
 
@@ -17,15 +18,24 @@ MariaDB могут занять больше времени; жёсткий пр
 ### Что должно быть готово
 
 - Linux с systemd, Python **3.12+** и `venv`, Docker Engine с Compose v2,
-  nginx, Git, curl, OpenSSL, Bubblewrap (`/usr/bin/bwrap`). На Debian/Ubuntu
-  с Python 3.12+ базовые пакеты: `sudo apt-get update && sudo apt-get install -y git python3-venv nginx bubblewrap curl openssl`.
+  nginx, Git, curl и OpenSSL. На Debian/Ubuntu с Python 3.12+
+  установите `git python3-venv nginx curl openssl`.
   Docker Engine и Compose установите по инструкции своего дистрибутива;
   `sudo docker info` и `sudo docker compose version` должны завершаться успешно.
-- Deno **2.9.9** и FFmpeg **8.1.4** с `libmp3lame`, доступные сервисному
-  пользователю. Обычно `/usr/local/bin/deno` и `/usr/local/bin/ffmpeg`.
+- Deno **2.9.9** и FFmpeg **8.1.4** с `libmp3lame` для архитектуры образа,
+  обычно в `/usr/local/bin`. Compose подключает исполняемые файлы только
+  для чтения. Используйте сборки, которым достаточно библиотек образа,
+  например статический FFmpeg. Файлы должны быть исполняемы для UID 10001.
   Обычный FFmpeg из репозитория ОС может иметь другую версию и не подойдёт.
   Используйте доверенные сборки своей инфраструктуры. Скрипт проверяет версии,
   но не скачивает и не подменяет системные медиабинарники.
+- Bubblewrap входит в production-образ. Политики ядра и Docker должны разрешать
+  вложенные пользовательские пространства имён и операции монтирования Bubblewrap.
+  Стандартные профили Docker могут блокировать их. Если хосту нужны отдельные
+  профили seccomp или AppArmor, подключите профили своей инфраструктуры для
+  сервиса `backend` в `/etc/openmusic/compose.runtime.yml`. Скрипт автоматически
+  подключает этот файл при установке и проверке. Контейнер проверяет работу
+  изоляции при старте.
 - Домен с DNS A на сервер (шаблон nginx слушает IPv4; удалите AAAA
   либо самостоятельно добавьте и проверьте IPv6 listeners),
   открытые входящие TCP 80/443, исходящий HTTPS. Порты 8000 и 3306 не открывайте.
@@ -74,10 +84,13 @@ Docker, сертификат/ключ и соответствие `dist/` ком
 обратных слешей и комментариев в конце строки. Пароли root, мигратора и backup
 не попадают в `/etc/openmusic/api.env`. При конфликте подсети или порта
 до установки создайте `.env` по инструкции ниже и измените соответствующие поля.
+Для другой подсети задайте согласованно `DB_NETWORK_SUBNET`, адрес шлюза
+`DB_CLIENT_HOST` и отдельные адреса `DB_BACKEND_HOST`, `DB_SERVER_HOST`.
 
 Успех — последняя строка `Deployed: https://ваш-домен`. Скрипт проверяет HTTPS
 через локальный nginx с настоящей проверкой сертификата: `/` → 200,
-`/docs` → 404, `/api/v1/auth/me` → 401, а также сервис, таймер и здоровье MariaDB.
+`/docs` → 404, `/api/v1/auth/me` → 401. Также проверяются таймер, здоровье
+MariaDB и запрос к таблице `users` из backend-контейнера.
 Затем откройте домен с другого компьютера, выполните поиск и воспроизведение:
 сетевая доступность YouTube и публичный DNS не проверяются локальным smoke test.
 
@@ -85,8 +98,7 @@ Docker, сертификат/ключ и соответствие `dist/` ком
 
 ```bash
 sudo python3 deploy/install.py verify --domain music.example.com
-sudo journalctl -u openmusic.service -n 100 --no-pager
-sudo docker compose logs --tail 100 mariadb
+sudo docker compose -f compose.yml -f deploy/compose.production.yml logs --tail 100 backend mariadb
 ```
 
 При прерывании первой установки устраните указанную причину и повторите `install`
@@ -98,17 +110,18 @@ sudo docker compose logs --tail 100 mariadb
 
 Для Telegram после гостевого запуска заполните `TELEGRAM_CLIENT_ID` и
 `TELEGRAM_CLIENT_SECRET` в `/etc/openmusic/api.env`, зарегистрируйте origin и
-callback по разделу ниже и выполните `sudo systemctl restart openmusic`.
+callback по разделу ниже и повторите `install` с теми же параметрами.
 Для обновления действующего сайта используйте раздел «Обновление и откат»,
 для ежедневных копий — «Резервное копирование».
 
 ## Ручная установка и эксплуатация
 
-Ниже — тот же путь по шагам для нестандартного окружения, обновлений и диагностики.
+Разделы 1–3 описывают подготовку конфигурации и базы. Для установки,
+обновления и диагностики контейнерного backend используйте команды выше.
 
 ## 1. Подготовить сервер и релиз
 
-- Установите Git, Python 3.12+ с модулем `venv`, Docker с плагином Compose, nginx и Bubblewrap (`/usr/bin/bwrap`). Ядро и политики хоста должны разрешать пользовательские пространства имён для сервиса. Для резервного копирования понадобятся клиент MariaDB с `mariadb-dump` и `age`.
+- Подготовьте Linux-сервер по требованиям выше. Для резервного копирования понадобятся клиент MariaDB с `mariadb-dump` и `age`.
 - Установите Deno **2.9.9** и FFmpeg **8.1.4** с энкодером `libmp3lame` в доступное сервису место, например `/usr/local/bin`. Backend проверяет точные версии при запуске. Проверьте энкодер командой `/usr/local/bin/ffmpeg -hide_banner -encoders | grep libmp3lame`.
 - Направьте DNS домена на сервер и подготовьте действующий TLS-сертификат и ключ. Для внешнего трафика откройте TCP 80 и 443. Сервису нужен исходящий HTTPS для Telegram и музыкальных источников.
 - Создайте системного пользователя и группу `openmusic` без входа в систему. Разместите рабочую копию Git в `/srv/openmusic`. Код, статика и виртуальное окружение должны быть доступны пользователю сервиса для чтения и запуска. Команды подготовки выполняйте от администратора развёртывания с доступом к Docker.
@@ -163,7 +176,7 @@ TELEGRAM_CLIENT_ID=
 TELEGRAM_CLIENT_SECRET=
 ```
 
-В production приложение получает окружение из systemd. Храните пароли root, мигратора и backup отдельно от `api.env`. Для входа через Telegram заполните Client ID и Client Secret, зарегистрируйте публичный origin и точный callback в BotFather и выберите RS256. С пустыми Telegram credentials доступен гостевой режим. [Настройка Telegram в README](README.md#telegram-и-https)
+В production окружение из `api.env` получают backend и таймер очистки. Compose заменяет адрес БД и пути медиабинарников на значения внутри контейнера. Храните пароли root, мигратора и backup отдельно от `api.env`. Для входа через Telegram заполните Client ID и Client Secret, зарегистрируйте публичный origin и точный callback в BotFather и выберите RS256. С пустыми Telegram credentials доступен гостевой режим. [Настройка Telegram в README](README.md#telegram-и-https)
 
 ## 3. Запустить MariaDB и применить миграции
 
@@ -174,9 +187,10 @@ docker compose build mariadb
 docker compose up -d --wait --no-build mariadb
 .venv/bin/python backend/migrate.py
 docker compose exec -T mariadb sh /docker-entrypoint-initdb.d/10-openmusic-roles.sh grant
+docker compose exec -T mariadb sh /docker-entrypoint-initdb.d/10-openmusic-roles.sh grant-backend
 ```
 
-На новом томе MariaDB создаёт учётные записи из `.env` при инициализации. Мигратор читает `.env` при обычном запуске из оболочки. Оставьте для него `APP_ENV=development` из шаблона и учитывайте, что экспортированные переменные `DB_*` перекрывают значения файла. Команда `grant` выдаёт права API и backup на таблицы, созданные миграциями.
+На новом томе MariaDB создаёт учётные записи из `.env` при инициализации. Мигратор читает `.env` при обычном запуске из оболочки. Оставьте для него `APP_ENV=development` из шаблона и учитывайте, что экспортированные переменные `DB_*` перекрывают значения файла. Команда `grant` выдаёт права API и backup на таблицы, созданные миграциями. Команда `grant-backend` создаёт учётную запись API с теми же правами для IP контейнера.
 
 На существующем томе инициализация автоматически не повторяется. Если на томе ещё нет раздельных ролей или вы меняете их пароли, остановите API и таймер очистки, проверьте резервную копию и выполните `bootstrap` перед миграциями. Для него нужен действующий root-пароль этого тома. Затем примените миграции и `grant`, сверив права действующих ролей.
 
@@ -186,26 +200,11 @@ docker compose exec -T mariadb sh /docker-entrypoint-initdb.d/10-openmusic-roles
 
 ## 4. Включить приложение и HTTPS
 
-Из корня релиза установите units и запустите приложение с таймером очистки.
-
-```bash
-sudo install -m 0644 deploy/openmusic.service deploy/openmusic-retention.service \
-  deploy/openmusic-retention.timer /etc/systemd/system/
-sudo systemctl daemon-reload
-sudo systemctl enable --now openmusic.service openmusic-retention.timer
-sudo systemctl status openmusic.service --no-pager
-sudo systemctl list-timers openmusic-retention.timer
-```
-
-Unit запускает один worker и монтирует отдельный tmpfs на 768 МиБ в `/var/spool/openmusic`. Квоты медиаопераций и временные аудиоидентификаторы хранятся в памяти worker. Если сервис завершился при старте, проверьте `sudo journalctl -u openmusic.service -n 100 --no-pager`, точные версии медиабинарников и запуск Bubblewrap под политиками хоста.
-
-Скопируйте шаблон [nginx](deploy/nginx-openmusic.conf) в файл, подключаемый внутри блока `http`, например `/etc/nginx/conf.d/openmusic.conf`. Замените все вхождения `music.example.com` и пути к сертификату и ключу. Сохраните отключённое журналирование запросов для этого виртуального хоста. Если перед nginx стоит ещё один прокси, исключите из его журналов query Telegram callback и пути с аудиоидентификаторами.
-
-```bash
-sudo nginx -t
-sudo systemctl enable --now nginx
-sudo systemctl reload nginx
-```
+Выполните `sudo python3 deploy/install.py install --domain music.example.com`
+из корня релиза. Скрипт запускает один worker backend с отдельным tmpfs на
+768 МиБ, включает таймер очистки и устанавливает конфигурацию nginx. Если
+контейнер завершился при старте, проверьте его логи, версии медиабинарников
+и запуск Bubblewrap под политиками хоста.
 
 ## 5. Проверить развёртывание
 
@@ -215,7 +214,7 @@ curl -sS -D - -o /dev/null http://music.example.com/
 curl -fsS -D - -o /dev/null "$origin/"
 curl -sS -o /dev/null -w '%{http_code}\n' "$origin/docs"
 curl -sS -o /dev/null -w '%{http_code}\n' "$origin/api/v1/auth/me"
-docker compose ps mariadb
+sudo docker compose -f compose.yml -f deploy/compose.production.yml ps
 sudo ss -ltn
 ```
 
@@ -227,9 +226,9 @@ sudo ss -ltn
 ## Обновление и откат
 
 1. Запишите текущий коммит и идентификатор образа MariaDB. Сделайте зашифрованную резервную копию и проверьте её восстановление на отдельной базе. Если обновляется образ MariaDB, сначала проверьте его с отдельным томом.
-2. Остановите `openmusic-retention.timer`, `openmusic-retention.service` и `openmusic.service`. Переключите рабочую копию на новый коммит, проверьте манифест `dist/` и переустановите зависимости. Для чистого окружения используйте `python3 -m venv --clear .venv` перед установкой `backend/requirements.txt`.
-3. Сохраните имя проекта Compose и том с данными. Если менялся образ или настройки контейнера, обновите MariaDB и дождитесь её статуса `healthy`. Выполните `backend/migrate.py` и `grant` как при первом запуске. Применённые миграции записываются в `schema_migrations`. Повторный запуск пропускает их.
-4. Переустановите изменившиеся units и конфигурацию nginx, затем запустите приложение и таймер. Повторите проверки HTTPS, воспроизведения и входа.
+2. Остановите `openmusic-retention.timer`, `openmusic-retention.service` и контейнер backend. При переходе со старого systemd-сервиса установщик сам остановит его перед переключением порта.
+3. Переключите рабочую копию на новый коммит, сохраните имя проекта Compose и том с данными. Повторите `install`. Применённые миграции записываются в `schema_migrations` и пропускаются при повторном запуске.
+4. Проверьте HTTPS, воспроизведение и вход.
 5. Для отката верните прежний коммит, его зависимости и совместимую конфигурацию. Если старая версия несовместима с уже применённой схемой, восстановите копию в отдельную базу со схемой прежнего релиза, проверьте данные и переключите приложение на восстановленную базу. При восстановлении из копии изменения после её создания теряются.
 
 ## Резервное копирование

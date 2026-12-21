@@ -26,6 +26,18 @@ mariadb_root() {
     MYSQL_PWD="${MARIADB_ROOT_PASSWORD:?}" mariadb --protocol=socket -uroot "$@"
 }
 
+api_grants() {
+    printf 'GRANT SELECT, INSERT, UPDATE ON `%s`.users TO '\''%s'\''@'\''%s'\'';\n' "$db" "$api" "$1"
+    for table in sessions oauth_states likes artist_follows playlists playlist_tracks listening_profiles; do
+        case "$table" in
+            sessions|oauth_states) privileges='SELECT, INSERT, DELETE' ;;
+            playlists|playlist_tracks) privileges='SELECT, INSERT' ;;
+            *) privileges='SELECT, INSERT, UPDATE, DELETE' ;;
+        esac
+        printf 'GRANT %s ON `%s`.`%s` TO '\''%s'\''@'\''%s'\'';\n' "$privileges" "$db" "$table" "$api" "$1"
+    done
+}
+
 case "${1:-bootstrap}" in
 bootstrap)
     for password in "${OPENMUSIC_DB_PASSWORD:?}" "${OPENMUSIC_MIGRATION_PASSWORD:?}" "${OPENMUSIC_BACKUP_PASSWORD:?}"; do
@@ -46,18 +58,23 @@ SQL
 grant)
     # Run after migrations so grants can be restricted to the actual tables.
     {
-        printf 'GRANT SELECT, INSERT, UPDATE ON `%s`.users TO '\''%s'\''@'\''%s'\'';\n' "$db" "$api" "$host"
-        for table in sessions oauth_states likes artist_follows playlists playlist_tracks listening_profiles; do
-            case "$table" in
-                sessions|oauth_states) privileges='SELECT, INSERT, DELETE' ;;
-                playlists|playlist_tracks) privileges='SELECT, INSERT' ;;
-                *) privileges='SELECT, INSERT, UPDATE, DELETE' ;;
-            esac
-            printf 'GRANT %s ON `%s`.`%s` TO '\''%s'\''@'\''%s'\'';\n' "$privileges" "$db" "$table" "$api" "$host"
-        done
+        api_grants "$host"
         for table in users likes artist_follows playlists playlist_tracks listening_profiles; do
             printf 'GRANT SELECT ON `%s`.`%s` TO '\''%s'\''@'\''%s'\'';\n' "$db" "$table" "$backup" "$host"
         done
+    } | mariadb_root
+    ;;
+grant-backend)
+    backend_host=${OPENMUSIC_DB_BACKEND_HOST:?}
+    case "$backend_host" in ''|*[!0-9.]*) exit 2 ;; esac
+    test "$backend_host" != "$host"
+    {
+        cat <<SQL
+SET SESSION sql_mode='NO_BACKSLASH_ESCAPES';
+CREATE USER IF NOT EXISTS '$api'@'$backend_host';
+ALTER USER '$api'@'$backend_host' IDENTIFIED BY '$(sql_string "$OPENMUSIC_DB_PASSWORD")';
+SQL
+        api_grants "$backend_host"
     } | mariadb_root
     ;;
 *) exit 2 ;;
