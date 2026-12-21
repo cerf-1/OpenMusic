@@ -100,7 +100,11 @@ def check(args):
     for name, version, option in (('deno', '2.9.9', '--version'), ('ffmpeg', '8.1.4', '-version')):
         binary = getattr(args, name)
         output = subprocess.check_output([binary, option], text=True, stderr=subprocess.DEVNULL)
-        if not re.match(rf'^{name}(?: version)? {re.escape(version)}(?:\s|$)', output):
+        version_pattern = re.escape(version)
+        if name == 'ffmpeg':
+            # Prebuilt release-branch binaries can include the Git revision and build date.
+            version_pattern = rf'n?{version_pattern}(?:-[0-9]+-g[0-9a-f]+)?(?:-[0-9]{{8}})?'
+        if not re.match(rf'^{name}(?: version)? {version_pattern}(?:\s|$)', output):
             raise ValueError(f'{name} {version} is required')
     encoders = subprocess.check_output([args.ffmpeg, '-hide_banner', '-encoders'], text=True, stderr=subprocess.DEVNULL)
     if 'libmp3lame' not in encoders:

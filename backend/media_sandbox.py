@@ -129,7 +129,11 @@ def checked_tool(name, exact_version):
     option = '-version' if name == 'ffmpeg' else '--version'
     output = subprocess.check_output([path, option], env=clean_env(), stderr=subprocess.DEVNULL,
                                      timeout=3).decode(errors='replace').splitlines()[0]
-    if not re.match(rf'^{name}(?: version)? {re.escape(exact_version)}(?:\s|$)', output):
+    version_pattern = re.escape(exact_version)
+    if name == 'ffmpeg':
+        # Match the same release-branch build format as deploy/install.py.
+        version_pattern = rf'n?{version_pattern}(?:-[0-9]+-g[0-9a-f]+)?(?:-[0-9]{{8}})?'
+    if not re.match(rf'^{name}(?: version)? {version_pattern}(?:\s|$)', output):
         raise RuntimeError(f'{name} {exact_version} is required')
     return str(Path(path).resolve())
 
