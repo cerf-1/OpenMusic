@@ -27,6 +27,18 @@ services:
       timeout: 5s
       retries: 20
     restart: unless-stopped
+  backend:
+    build: .
+    environment:
+      DB_HOST: mariadb
+      DB_PORT: "3306"
+      DB_PASSWORD: ${DB_PASSWORD}
+    ports:
+    - "127.0.0.1:8000:8000"
+    networks:
+      database:
+        ipv4_address: 172.30.94.2
+
 volumes:
   mariadb_data:
 networks:
