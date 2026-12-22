@@ -19,7 +19,10 @@ backup=${OPENMUSIC_BACKUP_USER:?}
 host=${OPENMUSIC_DB_CLIENT_HOST:?}
 for name in "$db" "$api" "$migrate" "$backup"; do validate_name "$name"; done
 case "$host" in ''|*[!0-9.]*) exit 2 ;; esac
-test "$api" != "$migrate" && test "$api" != "$backup" && test "$migrate" != "$backup"
+if [ "$api" = "$migrate" ] || [ "$api" = "$backup" ] || [ "$migrate" = "$backup" ]; then
+    echo 'OpenMusic database roles must have distinct names' >&2
+    exit 2
+fi
 for name in "$api" "$migrate" "$backup"; do test "$name" != root; done
 
 mariadb_root() {

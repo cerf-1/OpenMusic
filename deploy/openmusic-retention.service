@@ -14,4 +14,4 @@ NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
-RuntimeMaxSec=25min
+TimeoutStartSec=25min

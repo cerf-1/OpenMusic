@@ -5,7 +5,7 @@ services:
     env_file:
       - ${OPENMUSIC_API_ENV_FILE:-/etc/openmusic/api.env}
     environment:
-      # The base Compose file sets DB_HOST and DB_PORT for the internal network.
+      # The base Compose file sets DB_* for the internal network and shared database credentials.
       OPENMUSIC_DENO: /usr/local/bin/deno
       OPENMUSIC_FFMPEG: /usr/local/bin/ffmpeg
       PYTHONDONTWRITEBYTECODE: "1"
@@ -26,9 +26,6 @@ services:
       python -m uvicorn --app-dir backend app:app --host 0.0.0.0 --port 8000
       --workers 1 --limit-concurrency 128 --backlog 64 --timeout-keep-alive 5
       --proxy-headers --forwarded-allow-ips ${DB_CLIENT_HOST:-172.30.94.1} --no-access-log
-    depends_on:
-      mariadb:
-        condition: service_healthy
     init: true
     restart: unless-stopped
     read_only: true

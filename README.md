@@ -8,9 +8,8 @@
 ## Деплой на сервер
 
 [DEPLOY.md](DEPLOY.md) — требования, проверка сервера и установка одной командой,
-настройка HTTPS, обновление, откат и резервные копии. Быстрый путь занимает около
-пяти минут на подготовленном сервере; пароли и конфигурацию создаёт
-`deploy/install.py`.
+настройка HTTPS, обновление, откат и резервные копии. На подготовленном сервере
+пароли и конфигурацию создаёт `deploy/install.py`.
 
 ## Карточки артистов
 
@@ -51,7 +50,7 @@ test -e .env || install -m 600 .env.example .env
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r backend/requirements-test.txt
-docker compose up -d --wait mariadb
+docker compose up -d --build --wait mariadb
 python backend/migrate.py
 docker compose exec -T mariadb sh /docker-entrypoint-initdb.d/10-openmusic-roles.sh grant
 uvicorn --app-dir backend app:app --host 127.0.0.1 --port 8000 --no-access-log
@@ -125,20 +124,21 @@ PKCE S256 и scopes `openid profile`, серверная проверка JWKS, 
 Отдельный UserInfo endpoint не нужен. Callback требует завершить вход в том
 же браузере; после ошибки начните вход заново.
 
-Для production используйте единый origin с TLS, [пример nginx](deploy/nginx-openmusic.conf)
-и [systemd unit](deploy/openmusic.service). Установите Deno 2.9.9 и FFmpeg 8.1.4 с `libmp3lame`. Настройте
-`OPENMUSIC_DENO` и `OPENMUSIC_FFMPEG` абсолютными путями к доверенным сборкам.
+В production backend запускается в Docker Compose за nginx на едином HTTPS origin.
+Установите Deno 2.9.9 и FFmpeg 8.1.4 с `libmp3lame` на хосте. Передайте
+абсолютные пути к этим сборкам установщику. [Инструкция по деплою](DEPLOY.md)
 Номера версий проверяются при старте. Медиаобработка выполняется в отдельных процессах с очищенным окружением. HTTPS-подключения к поддерживаемым upstream
 проходят через прокси с проверкой фактического IP. Сервису нужен собственный
-приватный ограниченный том для временных медиафайлов. Пример unit монтирует
+приватный ограниченный том для временных медиафайлов. Production Compose монтирует
 tmpfs на 768 МиБ. Используйте один worker, поскольку квоты и временные аудио
 handles находятся в памяти процесса.
 
 Разместите runtime secrets в `/etc/openmusic/api.env` с режимом `0600` либо
 через secret manager. Для API передайте только пароль роли API и Telegram
 credentials. Мигратор и backup получают свои пароли отдельно. MariaDB в Compose
-доступна на loopback, роли ограничены IP шлюза сети Compose. При смене подсети
-укажите согласованные `DB_NETWORK_SUBNET` и `DB_CLIENT_HOST`.
+слушает loopback на хосте. Роли для команд с хоста привязаны к IP шлюза
+Compose, роль внутри контейнера API — к его IP. При смене подсети задайте
+согласованные `DB_NETWORK_SUBNET`, `DB_CLIENT_HOST`, `DB_BACKEND_HOST` и `DB_SERVER_HOST`.
 
 Сессия действует 30 дней. Cookie сессии использует HttpOnly, SameSite=Lax
 и Secure в production. Мутации проверяют Origin и CSRF. Для чтения библиотеки

@@ -81,6 +81,15 @@ def deployment_env(values):
     return env
 
 
+def start_service(compose, env, service, *, no_dependencies=False):
+    flags = ['--no-deps'] if no_dependencies else []
+    try:
+        run(*compose, 'up', '-d', '--wait', '--wait-timeout', '120', '--no-build', *flags, service, env=env)
+    except subprocess.CalledProcessError:
+        subprocess.run([*compose, 'logs', '--tail', '60', service], env=env, check=False)
+        raise
+
+
 def check(args):
     if not re.fullmatch(r'(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}', args.domain):
         raise ValueError('--domain must be a DNS hostname, e.g. music.example.com')
@@ -138,7 +147,7 @@ def verify(domain):
     run(*compose, 'exec', '-T', 'mariadb', 'healthcheck.sh', '--connect', '--innodb_initialized', env=env)
     run(*compose, 'exec', '-T', '-w', '/app/backend', 'backend', 'python', '-c',
         'from database import database\n'
-        'with database() as connection, connection.cursor() as cursor:\n'
+        'with database() as cursor:\n'
         '    cursor.execute("SELECT id FROM users LIMIT 1")', env=env)
     print(f'Deployed: https://{domain}', flush=True)
 
@@ -179,7 +188,13 @@ def install(args):
     env = deployment_env(values)
     run(*compose, 'config', '--quiet', env=env)
     run(*compose, 'build', 'mariadb', 'backend', env=env)
-    run(*compose, 'up', '-d', '--wait', '--wait-timeout', '120', '--no-build', 'mariadb', env=env)
+    start_service(compose, env, 'mariadb')
+    if args.bootstrap_db_roles:
+        try:
+            run(*compose, 'exec', '-T', 'mariadb', 'sh', DB_ROLES, 'bootstrap', env=env)
+        except subprocess.CalledProcessError as error:
+            raise ValueError('Database role bootstrap failed. Check the MariaDB error above and ensure '
+                             'DB_ROOT_PASSWORD in .env matches the existing volume.') from error
     run(python, 'backend/migrate.py', env=env)
     run(*compose, 'exec', '-T', 'mariadb', 'sh', DB_ROLES, 'grant', env=env)
     run(*compose, 'exec', '-T', 'mariadb', 'sh', DB_ROLES, 'grant-backend', env=env)
@@ -190,7 +205,7 @@ def install(args):
     if legacy_active:
         run('systemctl', 'stop', LEGACY_API)
     try:
-        run(*compose, 'up', '-d', '--wait', '--wait-timeout', '120', '--no-build', '--no-deps', 'backend', env=env)
+        start_service(compose, env, 'backend', no_dependencies=True)
         configure_nginx(args)
         run('systemctl', 'enable', '--now', 'openmusic-retention.timer')
         verify(args.domain)
@@ -209,14 +224,14 @@ def configure_nginx(args):
     atomic_write(target, nginx_config(args.domain, args.cert, args.key))
     try:
         run('nginx', '-t')
-    except subprocess.CalledProcessError:
+        run('systemctl', 'enable', '--now', 'nginx')
+        run('systemctl', 'reload', 'nginx')
+    except (OSError, subprocess.CalledProcessError):
         if previous_nginx is None:
             target.unlink()
         else:
             atomic_write(target, previous_nginx)
         raise
-    run('systemctl', 'enable', '--now', 'nginx')
-    run('systemctl', 'reload', 'nginx')
 
 
 def main():
@@ -227,7 +242,11 @@ def main():
     parser.add_argument('--key', default='/etc/openmusic/tls/privkey.pem')
     parser.add_argument('--deno', default=shutil.which('deno') or '/usr/local/bin/deno')
     parser.add_argument('--ffmpeg', default=shutil.which('ffmpeg') or '/usr/local/bin/ffmpeg')
+    parser.add_argument('--bootstrap-db-roles', action='store_true',
+                        help='For install, reconcile host-side MariaDB roles and passwords with .env before migration')
     args = parser.parse_args()
+    if args.bootstrap_db_roles and args.action != 'install':
+        parser.error('--bootstrap-db-roles requires install')
     os.chdir(ROOT)
     if os.geteuid() != 0:
         parser.error('Run with sudo (reads TLS keys and manages system services)')

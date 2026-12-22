@@ -1,3 +1,4 @@
 *
 !mariadb.Dockerfile
 !mariadb-switch-user
+!db-roles.sh

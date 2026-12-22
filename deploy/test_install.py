@@ -5,12 +5,35 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+from contextlib import nullcontext
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch, MagicMock
 
 spec = importlib.util.spec_from_file_location('installer', Path(__file__).with_name('install.py'))
 installer = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(installer)
+
+manifest_spec = importlib.util.spec_from_file_location('release_manifest', Path(__file__).with_name('release-manifest.py'))
+release_manifest = importlib.util.module_from_spec(manifest_spec)
+manifest_spec.loader.exec_module(release_manifest)
+
+
+class ReleaseManifestTests(unittest.TestCase):
+    def test_normalizes_text_line_endings_and_checks_binary_bytes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            script = root / 'app.js'
+            image = root / 'hero.png'
+            files = {'app.js': release_manifest.file_digest(script, b'play();\n'),
+                     'hero.png': release_manifest.file_digest(image, b'\x89PNG\r\n')}
+            script.write_bytes(b'play();\r\n')
+            image.write_bytes(b'\x89PNG\r\n')
+            release_manifest.verify_dist(root, {'files': files})
+
+            image.write_bytes(b'\x89PNG\n')
+            with self.assertRaisesRegex(ValueError, 'hero.png'):
+                release_manifest.verify_dist(root, {'files': files})
 
 
 class DeploymentTests(unittest.TestCase):
@@ -31,7 +54,8 @@ class DeploymentTests(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
         self.args = argparse.Namespace(domain='music.test', cert='/cert.pem', key='/key.pem',
-                                       deno='/usr/local/bin/deno', ffmpeg='/usr/local/bin/ffmpeg')
+                                       deno='/usr/local/bin/deno', ffmpeg='/usr/local/bin/ffmpeg',
+                                       bootstrap_db_roles=False)
 
     def install(self, run=None, legacy_active=False):
         with patch.object(installer, 'run', run or MagicMock()), \
@@ -83,6 +107,18 @@ class DeploymentTests(unittest.TestCase):
             self.install(run)
         self.assertEqual(target.read_text(), 'previous configuration')
 
+    def test_failed_nginx_reload_restores_previous_config(self):
+        target = self.root / 'nginx.conf'
+        target.write_text('previous configuration')
+
+        def fail_reload(*args, **kwargs):
+            if args == ('systemctl', 'reload', 'nginx'):
+                raise subprocess.CalledProcessError(1, args)
+
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.install(fail_reload)
+        self.assertEqual(target.read_text(), 'previous configuration')
+
     def test_environment_is_literal_and_roundtrips(self):
         path = self.root / '.env'
         installer.write_env(path, {'DB_PASSWORD': 'a # b " c'})
@@ -99,6 +135,17 @@ class DeploymentTests(unittest.TestCase):
                 installer.verify('music.test')
             run.assert_not_called()
 
+    def test_verify_queries_with_database_cursor(self):
+        installer.write_env(self.root / '.env', {})
+        with patch.object(installer.subprocess, 'check_output', side_effect=['200', '404', '401']), \
+             patch.object(installer, 'run') as run, patch('builtins.print'):
+            installer.verify('music.test')
+        cursor = MagicMock(spec=['execute'])
+        database = SimpleNamespace(database=lambda: nullcontext(cursor))
+        with patch.dict('sys.modules', {'database': database}):
+            exec(run.call_args.args[-1], {})
+        cursor.execute.assert_called_once_with('SELECT id FROM users LIMIT 1')
+
     def test_install_grants_container_access_before_switching_backend(self):
         run = MagicMock()
         self.install(run, legacy_active=True)
@@ -113,6 +160,37 @@ class DeploymentTests(unittest.TestCase):
         self.assertLess(stop, start)
         self.assertLess(start, disable)
         self.assertFalse((self.root / 'units' / installer.LEGACY_API).exists())
+
+    def test_role_bootstrap_runs_only_when_requested_and_precedes_migration(self):
+        compose = tuple(installer.compose_command())
+        bootstrap = (*compose, 'exec', '-T', 'mariadb', 'sh', installer.DB_ROLES, 'bootstrap')
+        migration = (str(self.root / '.venv/bin/python'), 'backend/migrate.py')
+        run = MagicMock()
+        self.install(run)
+        self.assertNotIn(bootstrap, [call.args for call in run.call_args_list])
+
+        self.args.bootstrap_db_roles = True
+        run.reset_mock()
+        self.install(run)
+        commands = [call.args for call in run.call_args_list]
+        start_db = (*compose, 'up', '-d', '--wait', '--wait-timeout', '120', '--no-build', 'mariadb')
+        grant = (*compose, 'exec', '-T', 'mariadb', 'sh', installer.DB_ROLES, 'grant')
+        self.assertLess(commands.index(start_db), commands.index(bootstrap))
+        self.assertLess(commands.index(bootstrap), commands.index(migration))
+        self.assertLess(commands.index(migration), commands.index(grant))
+
+    def test_failed_role_bootstrap_stops_install(self):
+        self.args.bootstrap_db_roles = True
+        bootstrap = (*installer.compose_command(), 'exec', '-T', 'mariadb', 'sh', installer.DB_ROLES, 'bootstrap')
+
+        def fail_on_bootstrap(*args, **kwargs):
+            if args == bootstrap:
+                raise subprocess.CalledProcessError(1, args)
+
+        run = MagicMock(side_effect=fail_on_bootstrap)
+        with self.assertRaisesRegex(ValueError, 'DB_ROOT_PASSWORD'):
+            self.install(run)
+        self.assertEqual(run.call_args.args, bootstrap)
 
     def test_failed_backend_start_restores_active_legacy_service(self):
         def fail_backend(*args, **kwargs):

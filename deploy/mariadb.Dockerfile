@@ -11,3 +11,7 @@ RUN rm -f /etc/apt/sources.list.d/mariadb.list \
 # The upstream entrypoint and healthcheck use only gosu USER COMMAND.
 COPY --chmod=0755 mariadb-switch-user /usr/local/bin/gosu
 RUN sed -i 's/\r$//' /usr/local/bin/gosu
+
+# The MariaDB entrypoint executes this script on a fresh volume.
+COPY --chmod=0755 db-roles.sh /docker-entrypoint-initdb.d/10-openmusic-roles.sh
+RUN sed -i 's/\r$//' /docker-entrypoint-initdb.d/10-openmusic-roles.sh

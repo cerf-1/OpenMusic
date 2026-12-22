@@ -5,5 +5,9 @@
 backend/**/__pycache__/
 backend/**/.env*
 backend/**/.venv/
+backend/**/.pytest_cache/
+backend/test_*.py
+backend/conftest.py
+backend/requirements-test.txt
 !dist/
 !dist/**
