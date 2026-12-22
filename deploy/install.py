@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Install OpenMusic on the documented single-host Linux layout."""
 import argparse
+from datetime import datetime, timezone
 import os
 from pathlib import Path
 import re
@@ -83,10 +84,11 @@ def deployment_env(values):
 
 def start_service(compose, env, service, *, no_dependencies=False):
     flags = ['--no-deps'] if no_dependencies else []
+    started_at = datetime.now(timezone.utc).isoformat(timespec='milliseconds')
     try:
         run(*compose, 'up', '-d', '--wait', '--wait-timeout', '120', '--no-build', *flags, service, env=env)
     except subprocess.CalledProcessError:
-        subprocess.run([*compose, 'logs', '--tail', '60', service], env=env, check=False)
+        subprocess.run([*compose, 'logs', '--since', started_at, '--tail', '60', service], env=env, check=False)
         raise
 
 

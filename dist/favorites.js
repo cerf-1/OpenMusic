@@ -33,7 +33,9 @@ export class FavoritesClient {
     }
     if (!response.ok) {
       const data = await response.json().catch(() => ({}));
-      throw new Error(data.error?.message || 'Could not save your change. Try again.');
+      const error = new Error(data.error?.message || 'Could not save your change. Try again.');
+      error.status = response.status;
+      throw error;
     }
     const data = response.status === 204 ? null : await response.json();
     if (session.signal.aborted) throw new Error('Your session changed.');

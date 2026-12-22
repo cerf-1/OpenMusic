@@ -1,7 +1,7 @@
 import { accountTrack, legacyListening, legacyListeningKey, legacyPlaylistId, legacyPlaylistKey, legacyPlaylistOwner, legacyPlaylists, importBatchSize, safeImage } from './account-library.js?v=2';
 import { artistBrowseId, artistCredits, artistKey, artistLabel, artistProfile } from './artists.js?v=2';
 import { API_BASE } from './config.js';
-import { FavoritesClient, favoriteIdentity, favoriteMetadata } from './favorites.js?v=5';
+import { FavoritesClient, favoriteIdentity, favoriteMetadata } from './favorites.js?v=6';
 import { createArtworkWave } from './artwork-wave.js?v=9';
 import { AudioEngine, searchTracks, recommendTracks, discoverMusic } from './stream.js?v=15';
 import { discoverySeeds, diversifyByArtist, heardArtists, interleave, rankListening, recordListening } from './recommendations.js';
@@ -2177,7 +2177,7 @@ async function loadAccount() {
   } catch(error) {
     if(epoch!==state.authEpoch)return;
     clearAccount();
-    state.authError=error.message;renderAccount();
+    if(error.status!==401){state.authError=error.message;renderAccount();}
   } finally {
     if(epoch===state.authEpoch){
       state.favoritesBusy=false;library.loadingAccount=false;refreshLibrary();refreshFavoriteButtons();

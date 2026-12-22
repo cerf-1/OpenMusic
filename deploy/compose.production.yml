@@ -33,7 +33,7 @@ services:
     security_opt: [no-new-privileges:true]
     mem_limit: 3g
     pids_limit: 128
-    cpus: 3
+    cpus: ${OPENMUSIC_BACKEND_CPUS:-1.0}
     ulimits:
       nofile: 1024
     tmpfs:

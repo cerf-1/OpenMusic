@@ -46,6 +46,9 @@ try {
     return route.abort();
   });
   await page.goto(origin);
+  const accountStatus=page.locator('#account-status');
+  await accountStatus.waitFor({state:'attached'});
+  assert.equal(await accountStatus.textContent(),'');
   const signIn=page.getByRole('dialog',{name:'Sign in'});
   const sidebarGuest=page.locator('.sidebar').getByRole('button',{name:'Guest',exact:true});
   const expectTelegramLogin=async button=>{
