@@ -240,7 +240,11 @@ def run_media(operation, args, timeout, *, max_file, folder=None, ffmpeg=None):
         output.seek(0)
         errors.seek(0)
         result = output.read(METADATA_BYTES + 1)
+        stderr = errors.read(32768).decode(errors='replace')
         if operation == 'probe' and process.returncode:
-            logging.getLogger('openmusic').error('Media sandbox probe could not start')
+            logging.getLogger('openmusic').error(
+                'Media sandbox probe exited with code %s: %r',
+                process.returncode, stderr[:4096],
+            )
             raise RuntimeError('Media sandbox could not start')
-        return process.returncode, result, errors.read(32768).decode(errors='replace').lower()
+        return process.returncode, result, stderr.lower()
