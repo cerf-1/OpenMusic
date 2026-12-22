@@ -153,29 +153,46 @@ def verify(domain):
 
 
 def install(args):
-    values = read_env(ROOT / '.env') if (ROOT / '.env').exists() else read_env(ROOT / '.env.example')
+    env_path = ROOT / '.env'
+    saved = read_env(env_path) if env_path.exists() else {}
+    values = read_env(ROOT / '.env.example')
+    values.update(saved)
+    origin = f'https://{args.domain}'
+    api_path = CONFIG / 'api.env'
+    previous = read_env(api_path) if api_path.exists() else None
+    if previous is not None:
+        if previous.get('PUBLIC_ORIGIN') != origin:
+            raise ValueError(f'PUBLIC_ORIGIN in {api_path} does not match --domain ({origin}). '
+                             'See MANUALLY_DEPLOY.md for a domain change.')
+        api_password = previous.get('DB_PASSWORD')
+        if not api_password or values.get('DB_PASSWORD') not in ('', api_password):
+            raise ValueError(f'DB_PASSWORD differs between {env_path} and {api_path}. '
+                             'Restore the current API password before retrying.')
+        values['DB_PASSWORD'] = api_password
+        for key in ('DB_HOST', 'DB_PORT', 'DB_NAME', 'DB_USER'):
+            if not saved.get(key) and previous.get(key):
+                values[key] = previous[key]
+        required = ('DB_ROOT_PASSWORD',) if args.bootstrap_db_roles else PASSWORDS
+        missing = [key for key in required if not values.get(key)]
+        if missing:
+            raise ValueError(f'Missing existing MariaDB credentials in {env_path}: {", ".join(missing)}. '
+                             'Restore the previous file or use --bootstrap-db-roles with the current root password.')
     for key in PASSWORDS:
         values[key] = values.get(key) or secrets.token_hex(32)
     if len({values[key] for key in PASSWORDS}) != 4:
         raise ValueError('The four database passwords must differ')
-    api_path = CONFIG / 'api.env'
-    if api_path.exists():
-        previous = read_env(api_path)
-        if previous.get('PUBLIC_ORIGIN') != f'https://{args.domain}' or previous.get('DB_PASSWORD') != values['DB_PASSWORD']:
-            raise ValueError('Existing api.env differs: use the documented manual update procedure')
     values['APP_ENV'] = 'development'
     values.update(OPENMUSIC_DENO_HOST=Path(args.deno).resolve().as_posix(),
                   OPENMUSIC_FFMPEG_HOST=Path(args.ffmpeg).resolve().as_posix())
-    write_env(ROOT / '.env', values)
+    write_env(env_path, values)
     CONFIG.mkdir(mode=0o750, parents=True, exist_ok=True)
     api = {key: value for key, value in values.items() if key in (
         'DB_HOST', 'DB_PORT', 'DB_NAME', 'DB_USER', 'DB_PASSWORD', 'TELEGRAM_CLIENT_ID', 'TELEGRAM_CLIENT_SECRET')}
-    origin = f'https://{args.domain}'
     api.update(APP_ENV='production', PUBLIC_ORIGIN=origin, FRONTEND_URL=origin,
                ALLOWED_ORIGINS=origin, TELEGRAM_CALLBACK_URL=origin + '/api/v1/auth/telegram/callback',
                OPENMUSIC_DENO=values['OPENMUSIC_DENO_HOST'], OPENMUSIC_FFMPEG=values['OPENMUSIC_FFMPEG_HOST'])
     # Preserve credentials configured directly in the service environment on retry.
-    if api_path.exists():
+    if previous is not None:
         for key in ('TELEGRAM_CLIENT_ID', 'TELEGRAM_CLIENT_SECRET'):
             api[key] = previous.get(key, api.get(key, ''))
     write_env(api_path, api)
@@ -195,7 +212,16 @@ def install(args):
         except subprocess.CalledProcessError as error:
             raise ValueError('Database role bootstrap failed. Check the MariaDB error above and ensure '
                              'DB_ROOT_PASSWORD in .env matches the existing volume.') from error
-    run(python, 'backend/migrate.py', env=env)
+    try:
+        run(python, 'backend/migrate.py', env=env)
+    except subprocess.CalledProcessError as error:
+        # migrate.py reserves exit status 3 for MariaDB access denial.
+        if error.returncode == 3:
+            hint = ('Check DB_HOST, DB_PORT and DB_CLIENT_HOST in .env.' if args.bootstrap_db_roles else
+                    'Restore the current migration credentials in .env, or retry with --bootstrap-db-roles '
+                    'and the current DB_ROOT_PASSWORD for this volume.')
+            raise ValueError(f'MariaDB denied the migration login (1045). {hint}') from error
+        raise
     run(*compose, 'exec', '-T', 'mariadb', 'sh', DB_ROLES, 'grant', env=env)
     run(*compose, 'exec', '-T', 'mariadb', 'sh', DB_ROLES, 'grant-backend', env=env)
     for name in ('openmusic-retention.service', 'openmusic-retention.timer'):

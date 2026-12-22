@@ -1,5 +1,9 @@
 """Apply versioned, restart-safe MariaDB DDL: python backend/migrate.py."""
 from pathlib import Path
+import sys
+
+from pymysql.err import OperationalError
+
 from database import database
 
 
@@ -26,4 +30,10 @@ def migrate(*, migrator=True):
 
 
 if __name__ == '__main__':
-    migrate()
+    try:
+        migrate()
+    except OperationalError as error:
+        if error.args[0] != 1045:
+            raise
+        print('MariaDB rejected the migration credentials (1045).', file=sys.stderr)
+        sys.exit(3)

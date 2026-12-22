@@ -92,10 +92,47 @@ class DeploymentTests(unittest.TestCase):
     def test_conflicting_existing_service_aborts_before_mutations(self):
         installer.write_env(self.root / 'etc/api.env', {'PUBLIC_ORIGIN': 'https://other.test'})
         with patch.object(installer, 'run') as run:
-            with self.assertRaisesRegex(ValueError, 'Existing api.env differs'):
+            with self.assertRaisesRegex(ValueError, 'PUBLIC_ORIGIN.*does not match'):
                 installer.install(self.args)
             run.assert_not_called()
         self.assertFalse((self.root / '.env').exists())
+
+    def test_existing_install_without_dotenv_requires_mariadb_credentials(self):
+        self.install()
+        env = self.root / '.env'
+        env.write_text('')
+        with patch.object(installer, 'run') as run:
+            with self.assertRaisesRegex(ValueError, 'Missing existing MariaDB credentials.*DB_ROOT_PASSWORD'):
+                installer.install(self.args)
+            run.assert_not_called()
+        self.assertEqual(env.read_text(), '')
+
+    def test_bootstrap_recovers_missing_api_settings_and_generates_role_passwords(self):
+        self.install()
+        api_path = self.root / 'etc/api.env'
+        api = installer.read_env(api_path)
+        api['DB_NAME'] = 'custom_database'
+        installer.write_env(api_path, api)
+        env = self.root / '.env'
+        installer.write_env(env, {'DB_ROOT_PASSWORD': 'current-root'})
+        self.args.bootstrap_db_roles = True
+        self.install()
+        values = installer.read_env(env)
+        self.assertEqual(values['DB_ROOT_PASSWORD'], 'current-root')
+        self.assertEqual(values['DB_PASSWORD'], api['DB_PASSWORD'])
+        self.assertEqual(values['DB_NAME'], 'custom_database')
+        self.assertTrue(values['DB_MIGRATION_PASSWORD'])
+        self.assertTrue(values['DB_BACKUP_PASSWORD'])
+
+    def test_migration_access_denial_suggests_bootstrap_and_stops_install(self):
+        def fail_migration(*args, **kwargs):
+            if args[-1] == 'backend/migrate.py':
+                raise subprocess.CalledProcessError(3, args)
+
+        run = MagicMock(side_effect=fail_migration)
+        with self.assertRaisesRegex(ValueError, '1045.*--bootstrap-db-roles.*DB_ROOT_PASSWORD'):
+            self.install(run)
+        self.assertEqual(run.call_args.args[-1], 'backend/migrate.py')
 
     def test_invalid_nginx_restores_previous_config(self):
         target = self.root / 'nginx.conf'
