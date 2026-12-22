@@ -13,10 +13,7 @@ CMD ["python", "-m", "uvicorn", "--app-dir", "backend", "app:app", "--host", "0.
 
 FROM development AS production
 
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends bubblewrap \
-    && rm -rf /var/lib/apt/lists/* \
-    && useradd --uid 10001 --user-group --no-create-home openmusic
+RUN useradd --uid 10001 --user-group --no-create-home openmusic
 
 USER openmusic
 

@@ -17,7 +17,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from media_response import TimedFileResponse
-from media_sandbox import ENCODER_VERSION, checked_tool, run_media
+from media_process import ENCODER_VERSION, checked_tool, run_media
 
 router = APIRouter(prefix='/api/v1/download')
 log = logging.getLogger('openmusic')

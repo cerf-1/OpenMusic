@@ -1,4 +1,4 @@
-"""Entry point for isolated metadata, download and local transcode jobs."""
+"""Entry point for metadata, download and local transcode jobs."""
 import json
 import os
 import select
@@ -14,7 +14,7 @@ class Tunnel(BaseRequestHandler):
             return
         try:
             with socket.socket(socket.AF_UNIX) as upstream:
-                upstream.connect('/proxy.sock')
+                upstream.connect(self.server.proxy_socket)
                 peers = {self.request: upstream, upstream: self.request}
                 for sock in peers:
                     sock.settimeout(20)
@@ -31,9 +31,11 @@ class Tunnel(BaseRequestHandler):
 
 
 def media_proxy():
-    if not os.path.exists('/proxy.sock'):
+    proxy_socket = os.environ.get('OPENMUSIC_MEDIA_PROXY_SOCKET')
+    if not proxy_socket:
         return
     server = ThreadingTCPServer(('127.0.0.1', 0), Tunnel)
+    server.proxy_socket = proxy_socket
     server.slots = BoundedSemaphore(12)
     server.daemon_threads = True
     Thread(target=server.serve_forever, daemon=True).start()
@@ -62,7 +64,7 @@ def resolve_job(options):
     from resolver import ResolveError, resolve, search
 
     if os.environ.get('OPENMUSIC_DENO'):
-        # The default runtime searches PATH. In the sandbox only this verified Deno is exposed.
+        # yt-dlp discovers its default runtime through PATH.
         from pathlib import Path
         deno = Path(os.environ['OPENMUSIC_DENO'])
         if deno.name != 'deno':
@@ -86,8 +88,6 @@ def resolve_job(options):
 
 def main(operation, args):
     limits()
-    if operation == 'probe':
-        return
     if operation in ('resolve', 'download'):
         media_proxy()
     if operation == 'resolve':
@@ -99,7 +99,7 @@ def main(operation, args):
             args = ['--no-js-runtimes', '--js-runtimes', 'deno:' + deno, *args]
         download(args)
     elif operation == 'encode':
-        encoder = os.environ.get('OPENMUSIC_FFMPEG', '/encoder')
+        encoder = os.environ['OPENMUSIC_FFMPEG']
         os.execv(encoder, [encoder, *args])
 
 

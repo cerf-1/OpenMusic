@@ -16,7 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from artists import BROWSE_ID
 from database import database, lock_library
 from security import safe_image
-from media_sandbox import egress_url
+from media_process import egress_url
 from recommendations import ALBUM_ID
 import settings
 

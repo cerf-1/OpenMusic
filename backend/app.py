@@ -25,7 +25,7 @@ from resolver import search_video_id
 from recommendations import ALBUM_ID, LIMIT
 from audio_relay import register_audio, relay_audio
 from downloads import router as downloads_router
-from media_sandbox import METADATA_BYTES, production_egress
+from media_process import METADATA_BYTES, production_egress
 from security import BrowserHeaders, MEDIA_JOBS, MediaBudget, MediaBusy, RequestBudget, browser_headers
 
 class RedactSensitiveTargets(logging.Filter):
@@ -110,7 +110,7 @@ async def invalid_request(request: Request, exc: RequestValidationError):
 
 def run_resolve(query, video_id, timeout=30, page=None, artist_request=None, recommendation_request=None,
                 discovery_request=None, lyrics_video_id=None, search_mode='songs', artist_catalog_request=None):
-    from media_sandbox import run_media
+    from media_process import run_media
 
     options = dict(query=query, video_id=video_id, page=page, artist_request=artist_request,
                    recommendation_request=recommendation_request, discovery_request=discovery_request,

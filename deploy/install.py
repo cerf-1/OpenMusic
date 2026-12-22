@@ -71,11 +71,7 @@ def nginx_config(domain, cert, key):
 
 
 def compose_command():
-    command = ['docker', 'compose', '-f', 'compose.yml', '-f', 'deploy/compose.production.yml']
-    runtime = CONFIG / 'compose.runtime.yml'
-    if runtime.is_file():
-        command.extend(('-f', str(runtime)))
-    return command
+    return ['docker', 'compose', '-f', 'compose.yml', '-f', 'deploy/compose.production.yml']
 
 
 def deployment_env(values):

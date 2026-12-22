@@ -11,7 +11,7 @@ import anyio
 import httpx
 from fastapi.responses import JSONResponse
 from media_response import TimedStreamResponse
-from media_sandbox import egress_url
+from media_process import egress_url
 from resolver import valid_url
 
 log = logging.getLogger('openmusic')

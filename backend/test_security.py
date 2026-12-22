@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 import app
 import audio_relay
 import security
-from media_sandbox import allowed_destination, global_address
+from media_process import allowed_destination, global_address
 from media_response import TimedFileResponse
 
 

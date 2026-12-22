@@ -1,9 +1,8 @@
-"""Run media tools outside the API environment and gate production HTTPS egress."""
+"""Run media subprocesses with a minimal environment and gate production HTTPS egress."""
 import asyncio
 from contextlib import asynccontextmanager, suppress
 from functools import lru_cache
 import ipaddress
-import logging
 import os
 from pathlib import Path
 import re
@@ -156,8 +155,6 @@ async def production_egress(app):
     if not settings.PRODUCTION:
         yield
         return
-    if sys.platform != 'linux' or not Path('/usr/bin/bwrap').is_file():
-        raise RuntimeError('Production requires Linux and /usr/bin/bwrap')
     checked_tool('deno', DENO_VERSION)
     checked_tool('ffmpeg', ENCODER_VERSION)
     proxy = ConnectProxy()
@@ -175,8 +172,6 @@ async def production_egress(app):
         ):
             _proxy_url = f'http://127.0.0.1:{tcp.sockets[0].getsockname()[1]}'
             try:
-                # Fail startup if the host denies user namespaces or mount isolation.
-                await asyncio.to_thread(run_media, 'probe', [], 5, max_file=METADATA_BYTES)
                 yield
             finally:
                 _proxy_url = _proxy_path = None
@@ -186,31 +181,6 @@ async def production_egress(app):
                 await asyncio.gather(*tasks, return_exceptions=True)
 
 
-def sandbox_command(operation, args, folder, deno, ffmpeg, max_file):
-    command = ['/usr/bin/bwrap', '--unshare-all', '--unshare-user', '--disable-userns', '--die-with-parent',
-               '--cap-drop', 'ALL', '--size', str(128 * 1024 ** 2), '--tmpfs', '/tmp', '--proc', '/proc', '--dev', '/dev',
-               '--chdir', '/tmp', '--clearenv']
-    for path in ('/usr', '/bin', '/lib', '/lib64', '/etc/ssl/certs', '/etc/ld.so.cache'):
-        if Path(path).exists():
-            command.extend(('--ro-bind', path, path))
-    python_home = Path(sys.prefix).resolve()
-    for path in {python_home, Path(sys.base_prefix).resolve()}:
-        if path != Path('/usr') and not path.is_relative_to('/usr'):
-            command.extend(('--ro-bind', str(path), str(path)))
-    command.extend(('--ro-bind', str(BACKEND), str(BACKEND)))
-    for key, value in {**clean_env(), 'OPENMUSIC_FILE_LIMIT': str(max_file)}.items():
-        command.extend(('--setenv', key, value))
-    if folder is not None:
-        command.extend(('--bind', str(folder), str(folder)))
-    if operation in ('resolve', 'download'):
-        command.extend(('--ro-bind', _proxy_path, '/proxy.sock',
-                        '--ro-bind', deno, '/tools/deno',
-                        '--setenv', 'OPENMUSIC_DENO', '/tools/deno'))
-    if operation == 'encode':
-        command.extend(('--ro-bind', ffmpeg, '/encoder'))
-    return command + ['--', sys.executable, str(BACKEND / 'media_child.py'), operation, *args]
-
-
 def run_media(operation, args, timeout, *, max_file, folder=None, ffmpeg=None):
     """Bound child output, subprocess lifetime and its inherited environment."""
     command = [sys.executable, str(BACKEND / 'media_child.py'), operation, *args]
@@ -218,15 +188,18 @@ def run_media(operation, args, timeout, *, max_file, folder=None, ffmpeg=None):
     env['OPENMUSIC_FILE_LIMIT'] = str(max_file)
     if ffmpeg is not None:
         env['OPENMUSIC_FFMPEG'] = ffmpeg
-    if settings.PRODUCTION:
-        deno = checked_tool('deno', DENO_VERSION)
-        command = sandbox_command(operation, args, folder, deno, ffmpeg, max_file)
-    else:
-        deno = os.getenv('OPENMUSIC_DENO') or shutil.which('deno')
-        if deno:
+    if os.name == 'nt' and operation == 'encode':
+        # Windows execv starts a new process without waiting for it.
+        command = [env['OPENMUSIC_FFMPEG'], *args]
+    if operation in ('resolve', 'download'):
+        if settings.PRODUCTION:
+            env['OPENMUSIC_DENO'] = checked_tool('deno', DENO_VERSION)
+            egress_url()
+            env['OPENMUSIC_MEDIA_PROXY_SOCKET'] = _proxy_path
+        elif deno := os.getenv('OPENMUSIC_DENO') or shutil.which('deno'):
             env['OPENMUSIC_DENO'] = deno
     with tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as errors:
-        with subprocess.Popen(command, env=env, stdin=subprocess.DEVNULL, stdout=output,
+        with subprocess.Popen(command, cwd=folder, env=env, stdin=subprocess.DEVNULL, stdout=output,
                               stderr=errors, start_new_session=os.name == 'posix') as process:
             try:
                 process.wait(timeout=timeout)
@@ -241,10 +214,4 @@ def run_media(operation, args, timeout, *, max_file, folder=None, ffmpeg=None):
         errors.seek(0)
         result = output.read(METADATA_BYTES + 1)
         stderr = errors.read(32768).decode(errors='replace')
-        if operation == 'probe' and process.returncode:
-            logging.getLogger('openmusic').error(
-                'Media sandbox probe exited with code %s: %r',
-                process.returncode, stderr[:4096],
-            )
-            raise RuntimeError('Media sandbox could not start')
         return process.returncode, result, stderr.lower()
