@@ -96,7 +96,7 @@ button.profile-avatar:hover, .user-profile:hover .profile-avatar { background: #
   display: flex;
   align-items: center;
   gap: 10px;
-  height: 48px;
+  height: 52px;
   padding: 0 15px;
   border: 1px solid var(--quick-search-border);
   border-radius: 24px;
@@ -191,7 +191,7 @@ button.profile-avatar:hover, .user-profile:hover .profile-avatar { background: #
   }
   .quick-search-slot[data-active] { width: 100%; }
   .quick-search { max-height: 50dvh; }
-  #quick-search-form { height: 44px; padding: 0 10px; gap: 7px; }
+  #quick-search-form { height: 48px; padding: 0 10px; gap: 7px; }
   #quick-search-input { padding-right: 0; }
   #quick-search-input:not(:placeholder-shown) { padding-right: 39px; }
   #quick-search-form kbd { display: none; }

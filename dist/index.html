@@ -13,12 +13,12 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;650;700;750;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="./style.css?v=8" />
-  <link rel="stylesheet" href="./refinement.css?v=34" />
-  <link rel="stylesheet" href="./library.css?v=2" />
+  <link rel="stylesheet" href="./refinement.css?v=35" />
+  <link rel="stylesheet" href="./library.css?v=3" />
   <link rel="stylesheet" href="./liquid-glass.css?v=15" />
   <link rel="stylesheet" href="./fullscreen.css?v=26" />
   <link rel="stylesheet" href="./artwork-wave.css?v=2" />
-  <link rel="stylesheet" href="./quick-search.css?v=27" />
+  <link rel="stylesheet" href="./quick-search.css?v=28" />
   <link rel="stylesheet" href="./artists.css?v=14" />
   <link rel="stylesheet" href="./settings.css?v=6" />
 </head>
@@ -83,7 +83,11 @@
     <p class="download-status" role="status"></p>
   </section>
 
-  <nav class="mobile-nav" aria-label="Mobile navigation"><button data-action="navigate" data-view="home" class="active"><span data-icon="search"></span>Search</button><button data-action="navigate" data-view="library"><span data-icon="library"></span>Library</button></nav>
+  <nav class="mobile-nav" aria-label="Mobile navigation">
+    <button data-action="navigate" data-view="home" class="active"><span data-icon="search"></span>Search</button>
+    <button data-action="navigate" data-view="library"><span data-icon="library"></span>Library</button>
+    <button data-action="navigate" data-view="settings"><span data-icon="settings"></span>Settings</button>
+  </nav>
   <div id="account-menu" role="menu" aria-label="Account" hidden>
     <a href="/settings" role="menuitem" tabindex="-1" data-action="settings"><span data-icon="settings"></span>Settings</a>
     <button type="button" role="menuitem" tabindex="-1" data-action="logout" aria-disabled="true"><span data-icon="logout"></span>Log Out</button>
@@ -107,6 +111,6 @@
       <p id="share-status" role="status"></p>
     </div>
   </dialog>
-  <script type="module" src="./app.js?v=105"></script>
+  <script type="module" src="./app.js?v=106"></script>
 </body>
 </html>

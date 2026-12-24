@@ -146,6 +146,7 @@ try {
     await page.getByRole('button',{name:release.title,exact:true}).waitFor();
     const previous=[[r1.title],[r1.artist],[release.title]];
     assert.deepEqual(await snapshot(),previous);
+    assert.equal(await page.locator('#home-tracks').getByRole('button',{name:'See all'}).count(),0);
     await page.reload();
     await page.getByRole('button',{name:release.title,exact:true}).waitFor();
     assert.deepEqual(await snapshot(),previous);
@@ -404,14 +405,22 @@ try {
       'On repeat','For you','Artists to explore','Made for you'
     ]);
     const recommended=page.locator('#home-tracks');
+    const recommendedTracks=[r1,r2,...moreTracks.slice(0,14)].map(song=>song.title);
     assert.deepEqual(await recommended.locator('.track-title').allTextContents(),
-      [r1,r2,...moreTracks.slice(0,14)].map(song=>song.title));
+      recommendedTracks.slice(0,6));
     assert.deepEqual(await page.locator('.artist-card strong').allTextContents(),[r1.artist]);
     await openQueue();
     assert.deepEqual(await queue(),[]);
     await close();
-    await recommended.getByRole('button',{name:r2.title,exact:true}).click();
+    const seeAll=recommended.getByRole('button',{name:'See all',exact:true});
+    await seeAll.click();
+    const allRecommendations=page.getByRole('dialog',{name:'For you',exact:true});
+    assert.deepEqual(await allRecommendations.locator('.track-title').allTextContents(),recommendedTracks);
+    await allRecommendations.getByRole('button',{name:r2.title,exact:true}).click();
     await nowPlaying(r2);
+    await allRecommendations.getByRole('button',{name:'Close',exact:true}).click();
+    await allRecommendations.waitFor({state:'hidden'});
+    assert.equal(await seeAll.evaluate(button=>button===document.activeElement),true);
     await page.locator('.artist-card').getByText(r1.artist).click();
     await page.getByRole('heading',{name:r1.artist}).waitFor();
     await page.locator('#artist-track-list').getByText(r1.title,{exact:true}).waitFor();

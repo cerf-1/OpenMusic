@@ -119,6 +119,10 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); ou
 .section-heading h2 { font-size: clamp(25px, 2.2vw, 32px); font-weight: 750; letter-spacing: -1.1px; }
 .text-button { min-height: 42px; font-size: 14px; font-weight: 650; gap: 10px; color: #c8c8c8; }
 .text-button svg { width: 19px; height: 19px; }
+.for-you-dialog h2 {
+  padding: 22px 44px 18px 0;
+  font-size: clamp(24px, 2.2vw, 32px);
+}
 .album-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 26px 20px; }
 @media (min-width: 721px) {
   #content > .section .album-grid {

@@ -186,15 +186,22 @@ function homeRepeatContent() {
 function showHomeTracks() {
   return Boolean(state.user || homeRadio || homeRadioRequest);
 }
+const homeTrackPreviewLimit=6;
+const homeTrackLimit=16;
+function recommendedTrackIds() {
+  if(!homeRadio)return [];
+  const repeated=new Set(rankListening(homeRadio.history || {})
+    .filter(entry=>entry.listens>=2).map(entry=>entry.track.video_id));
+  return homeRadio.trackIds.filter(id=>!repeated.has(tracks[id].video_id)).slice(0,homeTrackLimit);
+}
 function homeTracksContent() {
-  const heading='<div class="section-heading"><h2 id="home-tracks-heading">For you</h2></div>';
+  const ids=recommendedTrackIds();
+  const heading=`<div class="section-heading"><h2 id="home-tracks-heading">For you</h2>
+    ${ids.length>homeTrackPreviewLimit?`<button class="text-button" data-action="open-for-you" aria-haspopup="dialog">See all ${icon('right')}</button>`:''}</div>`;
   if(!homeRadio)return homeRadioRequest
     ? `${heading}<p class="search-meta" role="status">Finding tracks…</p>`
     : `${heading}<p class="search-meta">Listen to or like songs to get recommendations.</p>`;
-  const repeated=new Set(rankListening(homeRadio.history || {})
-    .filter(entry=>entry.listens>=2).map(entry=>entry.track.video_id));
-  const ids=homeRadio.trackIds.filter(id=>!repeated.has(tracks[id].video_id)).slice(0,16);
-  return `${heading}${ids.length ? `<div class="recent-tracks">${ids.map((id,i)=>trackRow(id,i,{linkArtists:false})).join('')}</div>` :
+  return `${heading}${ids.length ? `<div class="recent-tracks">${ids.slice(0,homeTrackPreviewLimit).map((id,i)=>trackRow(id,i,{linkArtists:false})).join('')}</div>` :
     '<p class="search-meta">No track recommendations available yet.</p>'}`;
 }
 function homeDiscoveryContent() {
@@ -1244,6 +1251,15 @@ function enqueue(ids, first=false) {
 function showOverlay(html,{type,id,album}={}) {closeAccountMenu();closeQuickSearch();state.overlay?.albumController?.abort();coverWave?.destroy();coverWave=null;fullscreenLayout?.destroy();fullscreenLayout=null;if(!state.overlay)state.returnFocus=document.activeElement;state.overlay={type,id,album};overlayRoot.innerHTML=html;document.body.classList.toggle('has-fullscreen',type==='fullscreen');document.body.style.overflow='hidden';hydrateIcons(overlayRoot);setTimeout(()=>overlayRoot.querySelector('input, .modal-close, button')?.focus(),50);}
 function closeOverlay(restoreFocus=true) {coverWave?.destroy();coverWave=null;fullscreenLayout?.destroy();fullscreenLayout=null;if(!state.overlay)return;if(restoreFocus&&state.overlay.sharedHash===location.hash)setArtistLocation(null);state.overlay.albumController?.abort();overlayRoot.innerHTML='';state.overlay=null;document.body.classList.remove('has-fullscreen');document.body.style.overflow='';document.querySelector('.queue-button').setAttribute('aria-expanded','false');if(restoreFocus)state.returnFocus?.focus?.();}
 const closeButton = `<button class="icon-button modal-close" data-action="close-overlay" aria-label="Close">${icon('close')}</button>`;
+function openForYou() {
+  const ids=recommendedTrackIds();
+  if(ids.length<=homeTrackPreviewLimit)return;
+  showOverlay(`<div class="overlay-backdrop" data-backdrop><section class="modal for-you-dialog" role="dialog" aria-modal="true" aria-labelledby="for-you-title">
+    ${closeButton}<div class="modal-body"><h2 id="for-you-title">For you</h2>
+    ${ids.map((id,i)=>trackRow(id,i,{linkArtists:false})).join('')}</div>
+  </section></div>`,{type:'for-you'});
+  refreshFavoriteButtons();
+}
 function albumTracksMarkup(album) {
   return `<div class="modal-actions">${albumPlayButton(album)}
     <button class="icon-button" data-action="queue-album" data-id="${esc(album.id)}" aria-label="Add album tracks to queue">${icon('plus')}</button>
@@ -1691,6 +1707,7 @@ const actions={
   'queue-artist':()=>{const a=currentArtist();if(a){enqueue(a.tracks);const button=document.querySelector('[data-action="queue-artist"]');if(button){button.innerHTML=icon('check');button.setAttribute('aria-label','Artist tracks added to queue');button.disabled=true;}}},
   fullscreen:renderFullscreen,
   navigate: el=>navigate(el.dataset.view),
+  'open-for-you':openForYou,
   'library-filter':el=>{
     const fromSection=!el.classList.contains('library-filter');
     library.filter=el.dataset.filter;
