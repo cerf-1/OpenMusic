@@ -101,22 +101,17 @@
   .player .transport { position: relative; z-index: 1; }
   .player .timeline {
     --rail-radius: calc(var(--player-radius) - 1px);
-    --rail-center-radius: calc(var(--rail-radius) - 1px);
-    --thumb-size: 6px;
+    --thumb-size: 8px;
+    --thumb-inset: calc(var(--rail-radius) - var(--thumb-size) / 2);
     --played: 0;
-    --thumb-x: calc(var(--thumb-size) / 2 + (100cqw - var(--thumb-size)) * var(--played));
-    --corner-x: max(0px, var(--rail-radius) - min(var(--thumb-x), 100cqw - var(--thumb-x)));
-    /* Normalize the horizontal distance to the corner center and follow the circular rail. */
-    --corner-ratio: tan(atan2(var(--corner-x), var(--rail-center-radius)));
-    --thumb-drop: calc(var(--rail-center-radius) * (1 - sqrt(1 - var(--corner-ratio) * var(--corner-ratio))));
+    --thumb-x: calc(var(--rail-radius) + (100% - 2 * var(--rail-radius)) * var(--played));
     --scrub-shade: #ffffff19;
-    container-type: inline-size;
     inset: 0;
     align-items: flex-start;
     margin: 0;
     border-radius: var(--rail-radius);
     pointer-events: none;
-    background: linear-gradient(var(--scrub-shade), var(--scrub-shade)) left / calc(var(--played) * 100%) 100% no-repeat;
+    background: linear-gradient(var(--scrub-shade), var(--scrub-shade)) left / var(--thumb-x) 100% no-repeat;
   }
   .player .timeline::before, .player .timeline::after {
     content: '';
@@ -130,31 +125,32 @@
   }
   .player .timeline::after {
     border-color: #c2c2c2;
-    clip-path: inset(0 calc(100% - var(--thumb-x)) 7px);
+    clip-path: inset(0 calc(100% - var(--thumb-x)) 7px var(--rail-radius));
   }
+  .player .timeline:has(#progress:disabled) { --scrub-shade: transparent; }
   .player .timeline:has(#progress[data-scrubbing]) { --scrub-shade: #ffffff30; }
   .player #progress {
     position: relative;
     z-index: 2;
-    height: 22px;
+    width: calc(100% - 2 * var(--thumb-inset));
+    height: 32px;
+    margin: -15px var(--thumb-inset) 0;
     border-radius: 0;
     background: transparent;
     pointer-events: auto;
     touch-action: none;
   }
-  .player #progress::-webkit-slider-runnable-track { height: 100%; background: transparent; }
-  .player #progress::-moz-range-track { height: 100%; background: transparent; }
+  .player #progress::-webkit-slider-runnable-track { height: 2px; background: transparent; }
+  .player #progress::-moz-range-track { height: 2px; background: transparent; }
   .player #progress::-webkit-slider-thumb {
     width: var(--thumb-size);
     height: var(--thumb-size);
-    margin-top: -2px;
-    transform: translateY(var(--thumb-drop));
+    margin-top: calc(1px - var(--thumb-size) / 2);
     box-shadow: none;
   }
   .player #progress::-moz-range-thumb {
     width: var(--thumb-size);
     height: var(--thumb-size);
-    transform: translateY(calc(var(--thumb-drop) - 10px));
     box-shadow: none;
   }
   .player #progress:focus-visible { outline-offset: -2px; }

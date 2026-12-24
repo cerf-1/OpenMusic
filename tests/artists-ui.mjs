@@ -10,7 +10,18 @@ try {
     {name:'VILLIAN',browse_id:'UC'+'a'.repeat(22)},
     {name:'madk1d',browse_id:'UC'+'b'.repeat(22)}
   ];
+  const remote={name:'Remote <Artist>',browse_id:'UCfRoOGGP0qMFHK7sYiL34_g'};
+  const firstSong={video_id:'Abcdefghijk',title:'First song',artist:remote.name,
+    artist_browse_id:remote.browse_id,duration_seconds:150,cover_link:'/assets/cover-forest.jpg'};
   const headerRequests=[];
+  await page.route('https://fonts.googleapis.com/**',route=>route.fulfill({contentType:'text/css',body:''}));
+  await page.addInitScript(song=>{
+    const now=Date.now();
+    const day=Math.floor(now/86400000);
+    sessionStorage.setItem('openmusic-guest-listening:v1',JSON.stringify({
+      [song.video_id]:{track:song,lastPlayed:now,days:{[day]:1}}
+    }));
+  },firstSong);
   await page.route('**/api/v1/**',async route=>{
     if(route.request().url().endsWith('/artist')) {
       const request=route.request().postDataJSON();
@@ -19,36 +30,98 @@ try {
       if(failHeader)return route.fulfill({status:503,json:{error:{message:'Profile temporarily unavailable'}}});
       return route.fulfill({json:{browse_id:'UCfRoOGGP0qMFHK7sYiL34_g',name:'Remote <Artist>',header_image:'/assets/cover-forest.jpg'}});
     }
+    if(route.request().url().endsWith('/artist/catalog')) {
+      const {name}=route.request().postDataJSON();
+      if(name===remote.name && failArtist)return route.fulfill({status:503,json:{error:{message:'Test catalog unavailable'}}});
+      return route.fulfill({json:{tracks:name===remote.name?[firstSong,{
+        video_id:'Lmnopqrstuv',title:'Second song',artist:name,duration_seconds:180,cover_link:firstSong.cover_link
+      }]:[],albums:[]}});
+    }
     if(route.request().url().endsWith('/search')) {
-      const {query,page:resultPage}=route.request().postDataJSON();
-      if(query==='Remote <Artist>'&&failArtist)return route.fulfill({status:503,json:{error:{message:'Test search unavailable'}}});
-      if(['collab',...collab.map(credit=>credit.name)].includes(query)){
-        return route.fulfill({json:{items:[{video_id:'Cbcdefghijk',title:'Together',artist:'VILLIAN, madk1d',artist_credits:collab}],page:resultPage,has_more:false}});
+      const {query,page:resultPage,mode}=route.request().postDataJSON();
+      if(mode==='artists')return route.fulfill({json:{items:[{id:remote.browse_id,title:remote.name}],has_more:false}});
+      if(query==='collab'){
+        return route.fulfill({json:{items:[{video_id:'Cbcdefghijk',title:'Together',artist:'VILLIAN, madk1d',
+          artist_credits:collab,cover_link:firstSong.cover_link}],page:resultPage,has_more:false}});
       }
-      return route.fulfill({json:{items:query==='Remote <Artist>'?[
-        {video_id:'Lmnopqrstuv',title:'Second song',artist:query,duration_seconds:180},
-        {video_id:'Zbcdefghijk',title:'Unrelated song',artist:'Someone Else',duration_seconds:120}
-      ]:[{video_id:'Abcdefghijk',title:'First song',artist:'Remote <Artist>',artist_browse_id:'UCfRoOGGP0qMFHK7sYiL34_g',duration_seconds:150}],page:resultPage,has_more:false}});
+      return route.fulfill({json:{items:[firstSong],page:resultPage,has_more:false}});
     }
     return route.fulfill({status:401,json:{}});
   });
   await page.goto(process.env.UI_TEST_ORIGIN || 'http://127.0.0.1:4173');
   const quickInput=page.locator('#quick-search-input');
   const topbar=page.locator('.topbar');
-  const quickLinks=page.locator('.quick-search-track a');
+  const quickTrack=page.locator('.quick-search-track');
+  const quickArtist=quickTrack.locator('.track-artist');
+  const artistTab=page.getByRole('button',{name:'Artists',exact:true});
+  const remoteResult=page.locator('.quick-search-catalog').getByText(remote.name,{exact:true});
   async function search(query){
     await quickInput.fill(query);
     await quickInput.press('Enter');
-    await quickLinks.first().waitFor();
+    if(await artistTab.isVisible() && await artistTab.getAttribute('aria-pressed')==='true'){
+      await page.getByRole('button',{name:'Tracks',exact:true}).click();
+    }
+    await quickTrack.first().waitFor();
   }
   assert.equal(await page.locator('.artist-card').count(),0);
+  const rowSize=locator=>locator.evaluate(row=>{
+    const cover=row.querySelector('.track-thumb img');
+    return [row.offsetHeight,cover.offsetWidth,cover.offsetHeight,
+      getComputedStyle(row.querySelector('.track-title')).fontSize,
+      getComputedStyle(row.querySelector('.track-artist')).fontSize];
+  });
+  for(const width of [1440,320]){
+    await page.setViewportSize({width,height:900});
+    await page.locator('[data-action="navigate"][data-view="library"]:visible').click();
+    const librarySize=await rowSize(page.locator('[data-library-tracks="recent"] .track-row').first());
+    await page.getByRole('button',{name:'Search',exact:true}).click();
+    const avatar=topbar.locator('.profile-avatar');
+    const searchForm=page.locator('#quick-search-form');
+    const initialWidth=(await searchForm.boundingBox()).width;
+    const waitForSearchWidth=width=>page.waitForFunction(
+      width=>document.querySelector('#quick-search-form').getBoundingClientRect().width===width,width
+    );
+    if(width===320){
+      assert.equal(await avatar.isVisible(),true);
+      const expandedWidth=(await topbar.locator('.topbar-actions').boundingBox()).width;
+      await quickInput.click();
+      assert.equal(await avatar.isVisible(),false);
+      await waitForSearchWidth(expandedWidth);
+      await quickInput.press('Escape');
+      assert.equal(await avatar.isVisible(),true);
+      await waitForSearchWidth(initialWidth);
+      await quickInput.click();
+      await page.locator('#content').click();
+      assert.equal(await avatar.isVisible(),true);
+      await waitForSearchWidth(initialWidth);
+    }
+    await search('remote');
+    if(width===320)assert.equal(await avatar.isVisible(),false);
+    else assert.equal((await searchForm.boundingBox()).width,initialWidth);
+    assert.deepEqual(await rowSize(quickTrack),librarySize);
+    assert.equal(await quickArtist.textContent(),remote.name);
+    assert.equal(await quickArtist.locator('a').count(),0);
+    await quickTrack.locator('[data-action="track-menu"]').click();
+    await page.locator('.row-track-options').waitFor();
+    await page.keyboard.press('Escape');
+    await quickArtist.click();
+    assert.equal(await topbar.isVisible(),true);
+    assert.equal(await quickTrack.isVisible(),false);
+    assert.equal(await page.locator('#artist-title').count(),0);
+    assert.equal(await page.locator('#player-title').textContent(),firstSong.title);
+    await waitForSearchWidth(initialWidth);
+    if(width===320)assert.equal(await avatar.isVisible(),true);
+  }
+  await page.setViewportSize({width:1440,height:1000});
   await search('remote');
-  await quickLinks.click();
+  await artistTab.click();
+  await remoteResult.click();
   assert.equal(await page.locator('#artist-title').textContent(),'Remote <Artist>');
   assert.equal(await topbar.isVisible(),false);
-  await page.getByRole('button',{name:'Retry',exact:true}).waitFor();
+  const headerRetry=page.locator('[data-action="artist-header-retry"]');
+  await headerRetry.waitFor();
   assert.equal(await page.locator('.artist-header-image').count(),0);
-  failHeader=false;await page.getByRole('button',{name:'Retry',exact:true}).click();
+  failHeader=false;await headerRetry.click();
   await page.locator('.artist-header-image').waitFor();
   await page.locator('.artist-header-image').evaluate(img=>img.decode());
   assert.equal(await page.locator('.artist-header-image').getAttribute('src'),'/assets/cover-forest.jpg');
@@ -73,50 +146,50 @@ try {
     if(process.env.UI_SCREENSHOT_DIR)await page.screenshot({path:`${process.env.UI_SCREENSHOT_DIR}/artist-header-${width}.png`});
   }
   await page.setViewportSize({width:1440,height:1000});
-  await page.getByRole('button',{name:'Try again'}).waitFor();
+  const tracksRetry=page.locator('[data-action="artist-retry"]');
+  await tracksRetry.waitFor();
   failArtist=false;
-  await page.getByRole('button',{name:'Try again'}).click();
+  await tracksRetry.click();
   await page.getByText('Second song',{exact:true}).waitFor();
-  assert.equal(await page.getByText('Unrelated song',{exact:true}).count(),0);
   assert.equal(await page.locator('#artist-track-list .track-row').count(),2);
   assert.equal(await page.locator('[data-action="artist-more"]').isVisible(),false);
   await page.locator('#artist-track-list [data-action="track-menu"]').first().click();
-  await page.locator('.small-modal [data-action="open-artist"]').click();
-  assert.equal(await page.locator('[role="dialog"]').count(),0);
+  await page.locator('.row-track-options').waitFor();
+  await page.keyboard.press('Escape');
   await page.locator('[data-action="artist-back"]').click();
   assert.equal(await topbar.isVisible(),true);
   assert.equal(await quickInput.inputValue(),'remote');
   await search('remote');
-  assert.equal(await page.locator('.quick-search-track strong').textContent(),'First song');
-  await quickLinks.click();
+  assert.equal(await quickTrack.locator('.track-title').textContent(),'First song');
+  await artistTab.click();
+  await remoteResult.click();
   assert.equal(await page.locator('.artist-header-image').getAttribute('src',{timeout:3000}),'/assets/cover-forest.jpg');
   await page.locator('.artist-header-image').evaluate(img=>img.decode());
   assert.equal(headerRequests.length,2);
   await page.locator('.nav-item[data-view="home"]').click();
   assert.equal(await page.locator('.artist-card').count(),0);
   await search('collab');
-  assert.deepEqual(await quickLinks.allTextContents(),collab.map(credit=>credit.name));
+  assert.equal(await quickArtist.textContent(),collab.map(credit=>credit.name).join(', '));
+  assert.equal(await quickArtist.locator('a').count(),0);
+  await page.locator('.quick-search-play').click();
+  const playerLinks=page.locator('#player-artist a');
+  assert.deepEqual(await playerLinks.allTextContents(),collab.map(credit=>credit.name));
   for(const credit of collab){
-    const link=quickLinks.getByText(credit.name,{exact:true});
+    const link=playerLinks.getByText(credit.name,{exact:true});
     const request=page.waitForRequest(req=>req.url().endsWith('/artist')&&req.postDataJSON().name===credit.name);
     await link.click();
     assert.deepEqual((await request).postDataJSON(),credit);
     assert.equal(await page.locator('#artist-title').textContent(),credit.name);
     assert.equal(new URLSearchParams(new URL(page.url()).hash.slice(1)).get('browse_id'),credit.browse_id);
     await page.locator('.artist-back').click();
-    await search('collab');
   }
-  const direct=await quickLinks.last().getAttribute('href');
-  await page.locator('.quick-search-play').click();
-  assert.deepEqual(await page.locator('#player-artist a').allTextContents(),collab.map(credit=>credit.name));
+  const direct=await playerLinks.last().getAttribute('href');
   await page.locator('.mini-art-button').click();
   assert.deepEqual(await page.locator('#full-artist a').allTextContents(),collab.map(credit=>credit.name));
   await page.locator('#full-artist a').last().click();
   assert.equal(await page.locator('#artist-title').textContent(),'madk1d');
   await page.locator('.artist-back').click();
-  await search('collab');
-  assert.deepEqual(await quickLinks.allTextContents(),collab.map(credit=>credit.name));
-  await quickLinks.first().click();
+  await playerLinks.first().click();
   assert.equal(await page.locator('#artist-title').textContent(),'VILLIAN');
   const directPage=await browser.newPage();
   await directPage.route('**/api/v1/**',async route=>{

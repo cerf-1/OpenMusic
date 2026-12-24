@@ -115,7 +115,7 @@ button.profile-avatar:hover, .user-profile:hover .profile-avatar { background: #
   flex: 1;
   min-width: 0;
   height: 100%;
-  padding: 0 44px 0 0;
+  padding: 0 54px 0 0;
   border: 0;
   outline: 0;
   background: transparent;
@@ -125,10 +125,10 @@ button.profile-avatar:hover, .user-profile:hover .profile-avatar { background: #
 }
 #quick-search-input::placeholder { color: #b9b9b9; font-size: 13px; }
 #quick-search-input::-webkit-search-cancel-button { display: none; }
-#quick-search-form kbd, #quick-search-clear { position: absolute; right: 7px; }
+#quick-search-form kbd, #quick-search-clear { position: absolute; }
 #quick-search-form kbd { right: 15px; font-size: 11px; pointer-events: none; }
 #quick-search-input:not(:placeholder-shown) ~ kbd { visibility: hidden; }
-#quick-search-clear { width: 34px; height: 34px; border-radius: 50%; }
+#quick-search-clear { right: 21px; width: 34px; height: 34px; border-radius: 50%; }
 #quick-search-clear[hidden], .quick-search[hidden] { display: none; }
 
 .quick-search {
@@ -157,25 +157,7 @@ button.profile-avatar:hover, .user-profile:hover .profile-avatar { background: #
   scrollbar-width: thin;
   scrollbar-color: #666666 transparent;
 }
-.quick-search-track {
-  display: grid;
-  grid-template-columns: 40px minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 11px;
-  width: 100%;
-  padding: 6px 8px;
-  border-radius: 9px;
-  text-align: left;
-  cursor: pointer;
-}
-.quick-search-track:hover, #quick-search-clear:hover, .quick-search-pages button:hover { background: #ffffff0e; }
-.quick-search-track img { width: 40px; height: 40px; border-radius: 5px; object-fit: cover; background: #333333; }
-.quick-search-track strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.quick-search-play { display: block; max-width: 100%; padding: 0; text-align: left; }
-.quick-search-track strong { font-size: 14px; }
-.quick-search-track small { display: block; margin-top: 2px; color: #b9b9b9; font-size: 12px; }
-.quick-search-track > .icon-button { width: 40px; height: 40px; border-radius: 8px; }
-.quick-search-track > .icon-button[aria-expanded="true"] { background: #ffffff20; }
+#quick-search-clear:hover, .quick-search-pages button:hover { background: #ffffff0e; }
 .quick-search-pages { display: flex; justify-content: space-between; gap: 8px; margin-top: 4px; }
 .quick-search-pages button { min-height: 36px; padding: 0 8px; border-radius: 8px; font-size: 12px; }
 .quick-search-pages button:disabled { visibility: hidden; }
@@ -184,23 +166,40 @@ button.profile-avatar:hover, .user-profile:hover .profile-avatar { background: #
 @media (max-width: 720px) {
   :root { --topbar-height: 60px; }
   .topbar .breadcrumb { display: none; }
-  .topbar-actions { width: 100%; }
-  .topbar-actions > .profile-avatar { display: grid; }
+  .topbar-actions {
+    --topbar-avatar-size: 44px;
+    --topbar-avatar-gap: 7px;
+    position: relative;
+    width: 100%;
+  }
+  .topbar-actions > .profile-avatar {
+    position: absolute;
+    right: 0;
+    display: grid;
+    width: var(--topbar-avatar-size);
+  }
+  .quick-search-slot[data-active] ~ .profile-avatar { visibility: hidden; }
   .topbar-auth { display: none; }
   .quick-search-slot {
     position: relative;
     inset: auto;
     transform: none;
-    flex: 1;
-    width: auto;
+    z-index: 1;
+    width: calc(100% - var(--topbar-avatar-size) - var(--topbar-avatar-gap));
     min-width: 0;
+    transition: width 220ms ease;
   }
+  .quick-search-slot[data-active] { width: 100%; }
   .quick-search { max-height: 50dvh; }
   #quick-search-form { height: 44px; padding: 0 10px; gap: 7px; }
   #quick-search-input { padding-right: 0; }
-  #quick-search-input:not(:placeholder-shown) { padding-right: 29px; }
+  #quick-search-input:not(:placeholder-shown) { padding-right: 39px; }
   #quick-search-form kbd { display: none; }
-  #quick-search-clear { right: 3px; width: 30px; }
+  #quick-search-clear { right: 17px; width: 30px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .quick-search-slot { transition: none; }
 }
 
 .quick-search-tabs { display: flex; gap: 6px; padding: 2px 8px 8px; }

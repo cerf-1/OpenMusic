@@ -9,7 +9,7 @@ import subprocess
 import tarfile
 
 
-TEXT_SUFFIXES = {'.html', '.css', '.js', '.svg'}
+TEXT_SUFFIXES = {'.html', '.css', '.js', '.svg', '.webmanifest'}
 ASSET_SUFFIXES = TEXT_SUFFIXES | {'.jpg', '.png', '.ico', '.webp', '.woff2'}
 
 

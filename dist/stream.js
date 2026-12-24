@@ -102,6 +102,7 @@ export class AudioEngine {
       this._analysisAudio=new Audio();
       this._analysisAudio.preload='metadata';
       this._analysisAudio.volume=this._directAudio.volume;
+      this._analysisAudio.muted=this._directAudio.muted;
       this._analysisAudio.crossOrigin='anonymous';
       this._bindAudio(this._analysisAudio);
       this.audio.pause();this.audio=this._analysisAudio;
@@ -159,6 +160,10 @@ export class AudioEngine {
   }
   pause() { this.desiredPlaying = false; this.audio.pause(); }
   seek(seconds) { if (this.track?.video_id) { try { this.audio.currentTime = seconds; } catch {} } }
+  setScrubbing(muted) {
+    this._directAudio.muted = muted;
+    if (this._analysisAudio) this._analysisAudio.muted = muted;
+  }
   setVolume(value) { this._directAudio.volume = value;if(this._analysisAudio)this._analysisAudio.volume=value; }
   getCurrentTime() { return this.track?.video_id ? this.audio.currentTime || 0 : this.demo.getCurrentTime(); }
   async refresh() {

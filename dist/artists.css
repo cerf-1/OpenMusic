@@ -6,6 +6,7 @@
 .track-details .track-text { width: 100%; min-width: 0; padding: 0; text-align: left; }
 .track-details .track-title { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .artist-byline { max-width: 100%; overflow-wrap: anywhere; }
+.track-details .track-artist { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .now-playing-info > button { display: block; max-width: 100%; padding: 0; text-align: left; }
 .now-playing-info > .artist-byline { white-space: normal; }
 .now-playing-info > button { display: block; max-width: 100%; padding: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

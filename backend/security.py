@@ -78,7 +78,7 @@ def browser_headers(production):
             "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
             f"font-src https://fonts.gstatic.com; img-src 'self' data: {images}; "
             f"connect-src {connect}; media-src 'self' blob: https://*.googlevideo.com; "
-            "frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'"
+            "manifest-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'"
         ),
         'X-Frame-Options': 'DENY',
         'X-Content-Type-Options': 'nosniff',
