@@ -102,4 +102,44 @@ def test_artist_catalog_preserves_popular_order_and_loads_albums(monkeypatch):
     assert [item['title'] for item in result['tracks']] == ['Most popular', 'Next']
     assert result['tracks'][0]['artist_credits'] == [{'name': 'Artist', 'browse_id': BROWSE_ID}]
     assert [item['id'] for item in result['albums']] == [album_id]
+    assert result['has_more'] is False
     assert calls == [BROWSE_ID]
+
+
+def test_artist_catalog_pages_the_ranked_playlist(monkeypatch):
+    import ytmusicapi
+    from artists import get_artist_catalog
+
+    ranked = [{'videoId': f'{rank:011d}', 'title': f'Track {rank}'} for rank in range(1, 19)]
+    raw = ranked[:2] + [ranked[0], {'videoId': 'abcdefghijk', 'title': 'Unavailable', 'isAvailable': False}] + ranked[2:]
+    playlist_id = 'VLPL_artist_songs'
+
+    class FakeMusic:
+        def __init__(self, **kwargs): pass
+        def get_artist(self, browse_id):
+            assert browse_id == BROWSE_ID
+            return {'songs': {'browseId': playlist_id, 'results': ranked[:5]}}
+        def get_playlist(self, browse_id, limit):
+            assert browse_id == playlist_id
+            return {'tracks': raw[:limit]}
+
+    monkeypatch.setattr(ytmusicapi, 'YTMusic', FakeMusic)
+    for page, start, end, has_more in [(1, 0, 8, True), (2, 8, 16, True), (3, 16, 18, False)]:
+        result = get_artist_catalog('Artist', BROWSE_ID, page=page)
+        assert [item['video_id'] for item in result['tracks']] == [item['videoId'] for item in ranked[start:end]]
+        assert result['has_more'] is has_more
+
+
+def test_artist_catalog_api_passes_page_to_worker(monkeypatch):
+    client = TestClient(app.app)
+    calls = []
+
+    def fake(*args, **kwargs):
+        calls.append(kwargs['artist_catalog_request'])
+        return 'ok', {'tracks': [], 'albums': [], 'has_more': False}
+
+    monkeypatch.setattr(app, 'run_resolve', fake)
+    for params in ({}, {'page': 2}):
+        assert client.post('/api/v1/artist/catalog', json={'name': 'Artist', **params}).status_code == 200
+    assert [request['page'] for request in calls] == [1, 2]
+    assert client.post('/api/v1/artist/catalog', json={'name': 'Artist', 'page': 0}).status_code == 422

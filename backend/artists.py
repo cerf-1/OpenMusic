@@ -4,6 +4,7 @@ from urllib.parse import urlsplit
 from resolver import ResolveError, SafeLogger
 
 BROWSE_ID = re.compile(r'^UC[A-Za-z0-9_-]{22}$')
+ARTIST_TRACKS_PER_PAGE = 8
 
 
 def artist_key(name):
@@ -99,12 +100,32 @@ def get_artist(name, browse_id=None):
         raise ResolveError('ARTIST_UNAVAILABLE', 'Could not load the artist profile. Try again.') from None
 
 
-def get_artist_catalog(name, browse_id=None):
-    """Use YouTube Music's ordered artist songs shelf and album catalog."""
+def artist_track_page(music, section, page):
+    from recommendations import playable_tracks
+
+    start = (page - 1) * ARTIST_TRACKS_PER_PAGE
+    end = start + ARTIST_TRACKS_PER_PAGE
+    limit = end + 1
+    playlist_id = section.get('browseId')
+    songs = section.get('results') or []
+    while True:
+        if playlist_id:
+            songs = music.get_playlist(playlist_id, limit=limit)['tracks']
+        ranked = {}
+        for track, video_id, title in playable_tracks(songs):
+            ranked.setdefault(video_id, (track, video_id, title))
+        if not playlist_id or len(ranked) > end or len(songs) < limit:
+            return list(ranked.values())[start:end], len(ranked) > end
+        # Fetch past unavailable entries and duplicates before deciding there is no next page.
+        limit *= 2
+
+
+def get_artist_catalog(name, browse_id=None, page=1):
+    """Keep the popularity order from YouTube Music's artist songs playlist."""
     from functools import partial
     from requests import Session
     from ytmusicapi import YTMusic
-    from recommendations import ALBUM_ID, playable_tracks, queue_item
+    from recommendations import ALBUM_ID, queue_item
     from resolver import choose_cover
 
     if not browse_id:
@@ -114,8 +135,8 @@ def get_artist_catalog(name, browse_id=None):
             session.request = partial(session.request, timeout=5)
             music = YTMusic(requests_session=session)
             profile = music.get_artist(browse_id)
-            songs = (profile.get('songs') or {}).get('results') or []
-            section = profile.get('albums') or {}
+            songs, has_more = artist_track_page(music, profile.get('songs') or {}, page)
+            section = (profile.get('albums') or {}) if page == 1 else {}
             albums = section.get('results') or []
             if section.get('browseId') and section.get('params'):
                 try:
@@ -127,7 +148,7 @@ def get_artist_catalog(name, browse_id=None):
 
     artist_name = profile.get('name') or name
     tracks = []
-    for track, video_id, title in playable_tracks(songs):
+    for track, video_id, title in songs:
         item = queue_item(track, video_id, title)
         if not item.get('artist_credits'):
             item.update(artist=artist_name, artist_credits=[{'name': artist_name, 'browse_id': browse_id}])
@@ -147,4 +168,4 @@ def get_artist_catalog(name, browse_id=None):
             cover = None
         releases.append({'id': album_id, 'title': title.strip(), 'cover_link': cover,
                          'artist_credits': [{'name': artist_name, 'browse_id': browse_id}]})
-    return {'tracks': tracks, 'albums': releases}
+    return {'browse_id': browse_id, 'tracks': tracks, 'albums': releases, 'has_more': has_more}

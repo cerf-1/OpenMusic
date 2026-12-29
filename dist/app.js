@@ -100,7 +100,7 @@ const preferences={
 function savePreferences() {
   try { localStorage.setItem(preferencesKey,JSON.stringify(preferences)); } catch {}
 }
-const state = {view:'home',current:null,loading:false,playing:false,position:0,volume:preferences.volume,shuffle:false,repeat:false,queue:[],queuePosition:-1,manualQueue:new Set(),radioQueue:new Set(),playbackAlbum:null,likes:new Set(),likedAlbums:new Map(),followedArtists:new Map(),user:null,authError:'',favoriteErrors:new Map(),favoritesBusy:false,authEpoch:0,playlists:[],overlay:null,returnFocus:null,sessionPlay:0};
+const state = {view:'home',current:null,loading:false,playing:false,position:0,volume:preferences.volume,shuffle:false,repeat:false,queue:[],queuePosition:-1,manualQueue:new Set(),radioQueue:new Set(),playbackAlbum:null,playbackArtist:null,likes:new Set(),likedAlbums:new Map(),followedArtists:new Map(),user:null,authError:'',favoriteErrors:new Map(),favoritesBusy:false,authEpoch:0,playlists:[],overlay:null,returnFocus:null,sessionPlay:0};
 const content=document.querySelector('#content');
 const topbar=document.querySelector('.topbar');
 const overlayRoot=document.querySelector('#overlay-root');
@@ -497,12 +497,16 @@ function currentArtist() {
   return profile;
 }
 function cancelArtistLoad() { artistController?.abort();artistController=null;artistHeaderController?.abort();artistHeaderController=null; }
-function artistIsCurrent(a) { return state.queue.length===a.tracks.length && a.tracks.every((id,i)=>state.queue[i]===id); }
+function artistIsCurrent(a) { return state.playbackArtist===a.key && a.tracks.includes(state.current); }
+function artistTrackCount(a) {
+  const count=a.tracks.length;
+  return `${count} ${trackWord(count)} ${artistPages.get(a.key)?.hasMore?'loaded':'available'}`;
+}
 function artistHeaderMarkup(a) {
   const profile=artistHeaders.get(a.key);
   const image=profile?.data?.header_image;
   const message=profile?.status==='error'?profile.message:profile?.data&&!image?'No YouTube Music banner is available for this artist.':profile?.status==='loaded'?'':'Loading YouTube Music profile…';
-  return `${image?`<img class="artist-header-image" src="${esc(image)}" alt="" referrerpolicy="no-referrer" />`:''}<div class="artist-hero-shade"></div><button class="icon-button artist-back" data-action="artist-back" aria-label="Back">${icon('left')}</button><div class="artist-heading"><p class="hero-tag">ARTIST</p><h1 id="artist-title">${esc(profile?.data?.name || a.name)}</h1><p id="artist-track-count">${a.tracks.length} ${trackWord(a.tracks.length)} available</p><div class="artist-profile-status" role="status"><span>${esc(message)}</span>${profile?.status==='error'?'<button class="text-button" data-action="artist-header-retry">Retry</button>':''}</div></div>`;
+  return `${image?`<img class="artist-header-image" src="${esc(image)}" alt="" referrerpolicy="no-referrer" />`:''}<div class="artist-hero-shade"></div><button class="icon-button artist-back" data-action="artist-back" aria-label="Back">${icon('left')}</button><div class="artist-heading"><p class="hero-tag">ARTIST</p><h1 id="artist-title">${esc(profile?.data?.name || a.name)}</h1><p id="artist-track-count">${artistTrackCount(a)}</p><div class="artist-profile-status" role="status"><span>${esc(message)}</span>${profile?.status==='error'?'<button class="text-button" data-action="artist-header-retry">Retry</button>':''}</div></div>`;
 }
 async function loadArtistHeader() {
   const a=currentArtist();if(!a||artistHeaderController)return;
@@ -541,12 +545,17 @@ function refreshArtistFollow() {
   region.innerHTML=artistFollowButton(currentArtist());
   refreshFavoriteButtons();
 }
+function artistMoreMarkup(catalog) {
+  if(!catalog.hasMore)return '';
+  const status=artistController?'Loading more tracks…':catalog.moreError || '';
+  return `<div class="artist-load"><button class="text-button" data-action="artist-more" aria-controls="artist-track-list" aria-disabled="${!!artistController}">Show more</button><span id="artist-more-status" role="status">${esc(status)}</span></div>`;
+}
 function artistCatalogMarkup(a) {
   const catalog=artistPages.get(a.key);
   if(!catalog)return '<p id="artist-status" role="status">Loading artist catalog…</p>';
   if(catalog.error)return `<div class="artist-load"><p id="artist-status" role="status">${esc(catalog.error)}</p><button class="text-button" data-action="artist-retry">Retry</button></div>`;
   if(artistSection==='albums')return catalog.albums.length ? `<div class="album-grid">${catalog.albums.map(albumCard).join('')}</div>` : '<p class="artist-empty">No albums available.</p>';
-  return a.tracks.length ? `<div id="artist-track-list">${a.tracks.map((id,i)=>trackRow(id,i)).join('')}</div>` : '<p class="artist-empty">No popular tracks available.</p>';
+  return a.tracks.length ? `<div id="artist-track-list">${a.tracks.map((id,i)=>trackRow(id,i)).join('')}</div>${artistMoreMarkup(catalog)}` : '<p class="artist-empty">No popular tracks available.</p>';
 }
 function artistContent() {
   const a=currentArtist();if(!a)return '';
@@ -589,25 +598,58 @@ function syncArtistPlayback() {
   button.setAttribute('aria-busy',String(active&&state.loading));
   const shuffle=document.querySelector('[data-action="shuffle-artist"]');shuffle?.classList.toggle('active',state.shuffle);shuffle?.setAttribute('aria-pressed',String(state.shuffle));
 }
-async function loadArtistTracks() {
+async function loadArtistTracks(more=false) {
   const a=currentArtist();if(!a||artistController)return;
+  const catalog=artistPages.get(a.key);
+  if(more&&!catalog?.hasMore)return;
+  const page=more?catalog.page+1:1;
+  const browseId=catalog?.browseId || a.browseId;
   const controller=new AbortController();artistController=controller;
   const region=document.querySelector('.artist-catalog');
-  region.innerHTML='<p id="artist-status" role="status">Loading artist catalog…</p>';
+  if(more){
+    region.querySelector('[data-action="artist-more"]').setAttribute('aria-disabled','true');
+    region.querySelector('#artist-more-status').textContent='Loading more tracks…';
+  }else{
+    region.innerHTML='<p id="artist-status" role="status">Loading artist catalog…</p>';
+  }
   try {
-    const response=await fetch(`${API_BASE}/api/v1/artist/catalog`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:a.name,...(a.browseId?{browse_id:a.browseId}:{})}),signal:controller.signal});
+    const response=await fetch(`${API_BASE}/api/v1/artist/catalog`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:a.name,page,...(browseId?{browse_id:browseId}:{})}),signal:controller.signal});
     const data=await response.json();
     if(!response.ok)throw new Error(data.error?.message || 'Could not load artist catalog.');
     if(controller.signal.aborted||state.view!=='artist'||currentArtist()?.key!==a.key)return;
-    const ids=[...new Set((data.tracks || []).map(registerTrack))];
-    const albums=(data.albums || []).map(album=>({id:album.id,title:album.title,cover:album.cover_link || placeholderArt,artist_credits:album.artist_credits || [],tracks:[]}));
-    artistPages.set(a.key,{tracks:ids,albums});
-    region.innerHTML=artistCatalogMarkup(currentArtist());
-    document.querySelector('#artist-track-count').textContent=`${ids.length} popular ${trackWord(ids.length)}`;
-    updatePlayback();
+    const ids=[...new Set([...(more?catalog.tracks:[]),...(data.tracks || []).map(registerTrack)])];
+    const albums=more?catalog.albums:(data.albums || []).map(album=>({id:album.id,title:album.title,cover:album.cover_link || placeholderArt,artist_credits:album.artist_credits || [],tracks:[]}));
+    artistPages.set(a.key,{tracks:ids,albums,page,hasMore:data.has_more===true,browseId:artistBrowseId(data.browse_id) || browseId});
   } catch(error) {
-    if(!controller.signal.aborted){artistPages.set(a.key,{tracks:[],albums:[],error:error.message || 'Could not load artist catalog.'});region.innerHTML=artistCatalogMarkup(currentArtist());}
-  } finally {if(artistController===controller)artistController=null;}
+    if(!controller.signal.aborted){
+      const message=error.message || 'Could not load artist catalog.';
+      artistPages.set(a.key,more?{...catalog,moreError:message}:{tracks:[],albums:[],error:message});
+    }
+  } finally {
+    if(artistController===controller){
+      artistController=null;
+      const active=currentArtist();
+      if(state.view==='artist'&&active?.key===a.key){
+        const list=more&&region.querySelector('#artist-track-list');
+        if(list){
+          const button=region.querySelector('[data-action="artist-more"]');
+          const moreHadFocus=button===document.activeElement;
+          const previousCount=catalog.tracks.length;
+          const rows=active.tracks.slice(previousCount).map((id,i)=>trackRow(id,previousCount+i));
+          list.insertAdjacentHTML('beforeend',rows.join(''));
+          button.closest('.artist-load').outerHTML=artistMoreMarkup(artistPages.get(a.key));
+          if(moreHadFocus){
+            const firstAdded=list.querySelectorAll('.track-text')[previousCount];
+            (firstAdded || region.querySelector('[data-action="artist-more"]'))?.focus();
+          }
+        }else if(!more){
+          region.innerHTML=artistCatalogMarkup(active);
+        }
+        document.querySelector('#artist-track-count').textContent=artistTrackCount(active);
+        updatePlayback();
+      }
+    }
+  }
 }
 
 const searchCache = new Map();
@@ -1114,13 +1156,14 @@ function trackEnded() {
   state.playing=false;
   nextTrack(1,true);
 }
-function playWithRadio(id, list=[id], albumId=null) {
+function playWithRadio(id, list=[id], albumId=null, artistId=null) {
   if(!tracks[id])return;
   const manual=[...state.manualQueue].filter(track=>track!==id);
   const position=list.indexOf(id);
   const before=list.slice(0,position).filter(track=>!manual.includes(track));
   const after=list.slice(position+1).filter(track=>!manual.includes(track));
   state.playbackAlbum=albumId;
+  state.playbackArtist=artistId;
   playTrack(id,[...before,id,...manual,...after],before.length);
   state.manualQueue=new Set(manual);
   startStation(id);
@@ -1682,7 +1725,7 @@ function shuffleArtist() {
   if(!state.shuffle){updatePlayback();return;}
   const list=[...artist.tracks];
   const [id]=list.splice(Math.floor(Math.random()*list.length),1);
-  playWithRadio(id,[id,...list]);
+  playWithRadio(id,[id,...list],null,artist.key);
 }
 function closeAccountMenu(restoreFocus=false) {
   if(!accountMenuTrigger)return false;
@@ -1744,8 +1787,9 @@ const actions={
   'artist-back':backFromArtist,
   'artist-header-retry':()=>loadArtistHeader(),
   'artist-retry':()=>{artistPages.delete(currentArtist().key);loadArtistTracks();},
+  'artist-more':()=>loadArtistTracks(true),
   'artist-section':el=>{artistSection=el.dataset.section;document.querySelectorAll('[data-action=artist-section]').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.section===artistSection)));const region=document.querySelector('.artist-catalog');region.setAttribute('aria-label',artistSection==='tracks'?'Popular tracks':'Albums');region.innerHTML=artistCatalogMarkup(currentArtist());},
-  'play-artist':()=>{const a=currentArtist();if(a?.tracks.length){if(artistIsCurrent(a))togglePlay();else playWithRadio(a.tracks[0],a.tracks);}},
+  'play-artist':()=>{const a=currentArtist();if(a?.tracks.length){if(artistIsCurrent(a))togglePlay();else playWithRadio(a.tracks[0],a.tracks,null,a.key);}},
   'shuffle-artist':shuffleArtist,
   'queue-artist':()=>{const a=currentArtist();if(a){enqueue(a.tracks);const button=document.querySelector('[data-action="queue-artist"]');if(button){button.innerHTML=icon('check');button.setAttribute('aria-label','Artist tracks added to queue');button.disabled=true;}}},
   fullscreen:renderFullscreen,
@@ -1797,7 +1841,11 @@ const actions={
     let list;
     if(state.overlay?.type==='custom')list=state.playlists.find(p=>p.id===state.overlay.id)?.tracks || [];
     else if(!state.overlay&&state.view==='liked')list=[...state.likes];
-    else if(!state.overlay&&state.view==='artist')list=currentArtist()?.tracks;
+    else if(!state.overlay&&state.view==='artist'){
+      const artist=currentArtist();
+      playWithRadio(id,artist?.tracks,null,artist?.key);
+      return;
+    }
     else if(!state.overlay&&state.view==='library'){
       const rows=el.closest('[data-library-tracks]')?.querySelectorAll('.track-row');
       if(rows)list=[...rows].map(row=>Number(row.dataset.track));
@@ -2139,7 +2187,7 @@ function clearAccount() {
     ++state.sessionPlay;
     engine.clearRemote();
     state.current=null;state.position=0;state.loading=false;state.playing=false;
-    state.queue=[];state.queuePosition=-1;state.manualQueue.clear();state.radioQueue.clear();state.playbackAlbum=null;
+    state.queue=[];state.queuePosition=-1;state.manualQueue.clear();state.radioQueue.clear();state.playbackAlbum=null;state.playbackArtist=null;
     selectListeningProfile(null);
     if(shareDialog.open)shareDialog.close();
     shareUrlInput.value='';

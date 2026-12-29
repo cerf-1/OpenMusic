@@ -286,6 +286,10 @@ class DiscoveryRequest(BaseModel):
     album_ids: list[Annotated[str, Field(pattern=f'^{ALBUM_ID.pattern}$')]] = Field(max_length=LIMIT)
 
 
+class ArtistCatalogRequest(ArtistRequest):
+    page: int = Field(default=1, ge=1)
+
+
 @app.post('/api/v1/discovery')
 async def discovery_endpoint(body: DiscoveryRequest):
     return await cached_discovery_metadata(
@@ -304,7 +308,7 @@ async def artist_endpoint(body: ArtistRequest):
 
 
 @app.post('/api/v1/artist/catalog')
-async def artist_catalog_endpoint(body: ArtistRequest):
+async def artist_catalog_endpoint(body: ArtistCatalogRequest):
     kind, result = await media_budget.run(run_resolve, None, None, artist_catalog_request=body.model_dump())
     if kind == 'ok':
         return JSONResponse(result, headers={'Cache-Control': 'no-store'})

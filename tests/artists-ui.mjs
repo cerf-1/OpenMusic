@@ -5,7 +5,7 @@ const browser=await chromium.launch({executablePath:process.env.CHROME_PATH || '
 try {
   const page=await browser.newPage({viewport:{width:1440,height:1000}});
   const errors=[];page.on('pageerror',e=>errors.push(e.message));
-  let failArtist=true,failHeader=true;
+  let failArtist=true,failHeader=true,failMore=true;
   const collab=[
     {name:'VILLIAN',browse_id:'UC'+'a'.repeat(22)},
     {name:'madk1d',browse_id:'UC'+'b'.repeat(22)}
@@ -13,6 +13,10 @@ try {
   const remote={name:'Remote <Artist>',browse_id:'UCfRoOGGP0qMFHK7sYiL34_g'};
   const firstSong={video_id:'Abcdefghijk',title:'First song',artist:remote.name,
     artist_browse_id:remote.browse_id,duration_seconds:150,cover_link:'/assets/cover-forest.jpg'};
+  const rankedTracks=[firstSong,...Array.from({length:17},(_,index)=>({
+    ...firstSong,video_id:String(index+2).padStart(11,'0'),title:`Song #${index+2}`
+  }))];
+  const catalogRequests=[];
   const headerRequests=[];
   await page.route('https://fonts.googleapis.com/**',route=>route.fulfill({contentType:'text/css',body:''}));
   await page.addInitScript(song=>{
@@ -31,11 +35,12 @@ try {
       return route.fulfill({json:{browse_id:'UCfRoOGGP0qMFHK7sYiL34_g',name:'Remote <Artist>',header_image:'/assets/cover-forest.jpg'}});
     }
     if(route.request().url().endsWith('/artist/catalog')) {
-      const {name}=route.request().postDataJSON();
-      if(name===remote.name && failArtist)return route.fulfill({status:503,json:{error:{message:'Test catalog unavailable'}}});
-      return route.fulfill({json:{tracks:name===remote.name?[firstSong,{
-        video_id:'Lmnopqrstuv',title:'Second song',artist:name,duration_seconds:180,cover_link:firstSong.cover_link
-      }]:[],albums:[]}});
+      const {name,page:catalogPage}=route.request().postDataJSON();
+      if(name!==remote.name)return route.fulfill({json:{tracks:[],albums:[],has_more:false}});
+      catalogRequests.push(catalogPage);
+      if(failArtist || (catalogPage===2 && failMore))return route.fulfill({status:503,json:{error:{message:'Test catalog unavailable'}}});
+      return route.fulfill({json:{tracks:rankedTracks.slice((catalogPage-1)*8,catalogPage*8),
+        albums:catalogPage===1?[{id:'MPRE_test',title:'Test album',artist_credits:[remote]}]:[],has_more:catalogPage<3}});
     }
     if(route.request().url().endsWith('/search')) {
       const {query,page:resultPage,mode}=route.request().postDataJSON();
@@ -150,9 +155,28 @@ try {
   await tracksRetry.waitFor();
   failArtist=false;
   await tracksRetry.click();
-  await page.getByText('Second song',{exact:true}).waitFor();
-  assert.equal(await page.locator('#artist-track-list .track-row').count(),2);
-  assert.equal(await page.locator('[data-action="artist-more"]').isVisible(),false);
+  const titles=page.locator('#artist-track-list .track-title');
+  const more=page.getByRole('button',{name:'Show more',exact:true});
+  async function assertTrackCount(count){
+    await titles.nth(count-1).waitFor();
+    assert.deepEqual(await titles.allTextContents(),rankedTracks.slice(0,count).map(track=>track.title));
+  }
+  await assertTrackCount(8);
+  assert.deepEqual(catalogRequests,[1,1]);
+  await more.click();
+  await page.getByText('Test catalog unavailable',{exact:true}).waitFor();
+  await assertTrackCount(8);
+  failMore=false;
+  await more.click();
+  await assertTrackCount(16);
+  await more.click();
+  await assertTrackCount(18);
+  assert.equal(await more.isVisible(),false);
+  assert.deepEqual(catalogRequests,[1,1,2,2,3]);
+  await page.getByRole('button',{name:'Albums',exact:true}).click();
+  await page.getByText('Test album',{exact:true}).waitFor();
+  await page.getByRole('button',{name:'Tracks',exact:true}).click();
+  await assertTrackCount(18);
   await page.locator('#artist-track-list [data-action="track-menu"]').first().click();
   await page.locator('.row-track-options').waitFor();
   await page.keyboard.press('Escape');
@@ -203,5 +227,5 @@ try {
   assert.equal(await directPage.locator('.topbar').isVisible(),false);
   await directPage.close();
   assert.deepEqual(errors,[]);
-  console.log('Artist browser regression passed: navigation, responsive layout, remote retry/filtering, search restoration, menus.');
+  console.log('Artist browser regression passed: ranked track pagination and retry, albums, navigation, responsive layout, search restoration, menus.');
 } finally { await browser.close(); }
