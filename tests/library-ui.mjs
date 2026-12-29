@@ -5,7 +5,7 @@ const {chromium}=await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const browser=await chromium.launch({executablePath:process.env.CHROME_PATH || '/usr/bin/google-chrome'});
 const origin=process.env.UI_TEST_ORIGIN || 'http://127.0.0.1:4173';
 const user={id:17,name:'Listener'};
-let currentUser=user, failPrivateReads=false;
+let currentUser=user, failPrivateReads=false, failPlaylistDelete=false;
 const artist={name:'Northbound',browse_id:'UC'+'a'.repeat(22),header_image:'./assets/cover-night.jpg'};
 const song={video_id:'abc12345678',title:'Night Train',artist:artist.name,
   artist_credits:[{name:artist.name,browse_id:artist.browse_id}],
@@ -63,6 +63,11 @@ await page.route('**/api/v1/**',async route=>{
   if(path.includes('/playlists/')){
     assert.equal(request.headers()['x-csrf-token'],'test');
     const id=path.split('/').at(-1);
+    if(method==='DELETE'){
+      if(failPlaylistDelete)return response({error:{message:'Try deleting again.'}},503);
+      playlists.delete(id);
+      return route.fulfill({status:204});
+    }
     playlists.set(id,{id,...request.postDataJSON()});
     return route.fulfill({status:204});
   }
@@ -160,7 +165,30 @@ try {
   // Start outside Home so the liked album has to load its own tracks.
   await page.goto(origin+'/settings');
   await library();
-  await page.locator('#custom-playlists .collection-item').filter({hasText:'Night ride'}).waitFor();
+  await filter('Playlists');
+  const nightRide=results.getByRole('button',{name:/Night ride/});
+  const sidebarNightRide=page.locator('#custom-playlists').getByRole('button',{name:/Night ride/});
+  await sidebarNightRide.waitFor();
+  await nightRide.click();
+  const deletePlaylist=page.getByRole('dialog',{name:'Night ride'}).getByRole('button',{name:'Delete playlist'});
+  page.once('dialog',async dialog=>{
+    assert.match(dialog.message(),/Night ride/);
+    await dialog.dismiss();
+  });
+  await deletePlaylist.click();
+  await deletePlaylist.waitFor();
+  failPlaylistDelete=true;
+  page.once('dialog',dialog=>dialog.accept());
+  await deletePlaylist.click();
+  await page.getByRole('alert').getByText('Try deleting again.').waitFor();
+  failPlaylistDelete=false;
+  page.once('dialog',dialog=>dialog.accept());
+  await deletePlaylist.click();
+  await page.getByRole('dialog',{name:'Night ride'}).waitFor({state:'hidden'});
+  await nightRide.waitFor({state:'hidden'});
+  await sidebarNightRide.waitFor({state:'hidden'});
+  await results.getByRole('button',{name:/Morning mix/}).waitFor();
+
   await filter('Albums');
   await albumOpen();
   await page.getByText('Could not load album tracks.').waitFor();
@@ -194,6 +222,9 @@ try {
   await page.goto(origin+'/settings');
   assert.equal(await page.evaluate(()=>localStorage.getItem('openmusic-home-recommendations:v1:account-17')),null);
   await library();
+  await filter('Playlists');
+  await results.getByRole('button',{name:/Morning mix/}).waitFor();
+  assert.equal(await nightRide.count(),0);
   await filter('Albums');
   await results.getByRole('button',{name:album.title,exact:true}).waitFor();
   currentUser={id:18,name:'Next account'};

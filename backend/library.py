@@ -127,6 +127,13 @@ def create_playlist(body: Playlist, playlist_id: str = Path(pattern=UUID_PATTERN
         insert_tracks(cursor, user['id'], playlist_id, body.tracks)
 
 
+@router.delete('/playlists/{playlist_id}', status_code=204)
+def delete_playlist(playlist_id: str = Path(pattern=UUID_PATTERN), user=Depends(mutation)):
+    with database() as cursor:
+        lock_library(cursor, user['id'])
+        cursor.execute('DELETE FROM playlists WHERE user_id=%s AND id=%s', (user['id'], playlist_id))
+
+
 def save_playlist_tracks(user_id, playlist_id, tracks):
     with database() as cursor:
         lock_library(cursor, user_id)

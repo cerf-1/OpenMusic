@@ -155,6 +155,12 @@
 .library-playlist > span:nth-child(2) { min-width: 0; flex: 1; overflow-wrap: anywhere; }
 .library-playlist > svg { flex: none; width: 15px; }
 .library-hub .library-playlist:hover { background: #242025; }
+.playlist-actions { flex-wrap: wrap; }
+.playlist-actions .playlist-delete { color: #ffb4b4; }
+.playlist-actions .playlist-delete:hover { border-color: #ffb4b4; }
+.playlist-error, .playlist-track-status { margin: 0 8px; font-size: 13px; }
+.playlist-error { color: #ffb4b4; }
+.playlist-track-status { color: #beb7c1; }
 .library-sign-in, .library-empty {
   margin-top: 22px;
   padding: 18px 22px;

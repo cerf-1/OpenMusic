@@ -1363,19 +1363,41 @@ function renderFullscreen() {
 }
 function smallModal(title,body,type='info') {showOverlay(`<div class="overlay-backdrop" data-backdrop><section class="modal small-modal" role="dialog" aria-modal="true" aria-labelledby="small-title">${closeButton}<h2 id="small-title">${title}</h2>${body}</section></div>`,{type});}
 function newPlaylist() {if(!state.user){startTelegramLogin();return;}smallModal('New playlist','<p>Name your playlist. The current track will be added.</p><form id="playlist-form"><input id="playlist-name" name="name" placeholder="Playlist name" required maxlength="50" autocomplete="off" aria-label="Playlist name" /><button type="submit" class="pill-button primary">Create playlist '+icon('plus')+'</button><p class="playlist-error" role="alert"></p></form>','new-playlist');setTimeout(()=>document.querySelector('#playlist-name')?.focus(),60);}
-async function customPlaylist(id) {const p=state.playlists.find(item=>item.id===id);if(!p)return;showOverlay(`<div class="overlay-backdrop" data-backdrop><section class="modal" role="dialog" aria-modal="true" aria-labelledby="custom-title">${closeButton}<div class="modal-hero"><div class="large-heart collection-cover" style="height:130px;width:130px;border-radius:18px;background:var(--accent)">${icon('music')}</div><div><p class="modal-eyebrow">MADE BY YOU</p><h2 id="custom-title">${esc(p.name)}</h2><p>${p.track_count} ${trackWord(p.track_count)}</p></div></div><div class="modal-body"><div class="modal-actions"><button class="pill-button" data-action="play-custom" data-id="${id}">${icon('play')}Play</button><button class="secondary-button" data-action="add-current-custom" data-id="${id}">${icon('plus')}Current track</button></div>${p.tracks.map((id,i)=>trackRow(id,i)).join('')}<p class="playlist-error" role="alert"></p></div></section></div>`,{type:'custom',id});
+async function customPlaylist(id) {
+  const p=state.playlists.find(item=>item.id===id);
+  if(!p)return;
+  showOverlay(`<div class="overlay-backdrop" data-backdrop>
+    <section class="modal" role="dialog" aria-modal="true" aria-labelledby="custom-title">
+      ${closeButton}
+      <div class="modal-hero">
+        <div class="large-heart collection-cover" style="height:130px;width:130px;border-radius:18px;background:var(--accent)">${icon('music')}</div>
+        <div><p class="modal-eyebrow">MADE BY YOU</p><h2 id="custom-title">${esc(p.name)}</h2><p>${p.track_count} ${trackWord(p.track_count)}</p></div>
+      </div>
+      <div class="modal-body">
+        <div class="modal-actions playlist-actions">
+          <button class="pill-button" data-action="play-custom" data-id="${id}" ${p.tracks_has_more?'disabled':''}>${icon('play')}Play</button>
+          <button class="secondary-button" data-action="add-current-custom" data-id="${id}">${icon('plus')}Current track</button>
+          <button class="secondary-button playlist-delete" data-action="delete-playlist" data-id="${id}">Delete playlist</button>
+        </div>
+        <p class="playlist-error" role="alert"></p>
+        <div class="playlist-tracks">${p.tracks.map((trackId,i)=>trackRow(trackId,i)).join('')}</div>
+        <p class="playlist-track-status" role="status"></p>
+      </div>
+    </section>
+  </div>`,{type:'custom',id});
   if(!p.tracks_has_more)return;
   const epoch=state.authEpoch, overlay=state.overlay;
   const play=overlayRoot.querySelector('[data-action="play-custom"]');
-  play.disabled=true;
-  const status=overlayRoot.querySelector('.playlist-error');
+  const status=overlayRoot.querySelector('.playlist-track-status');
   status.textContent='Loading all playlist tracks…';
   try {
     const next=await favorites.listPages(`/playlists/${id}/tracks`,{},20,p.tracks.length);
     if(epoch!==state.authEpoch || overlay!==state.overlay || !state.playlists.includes(p))return;
     p.tracks.push(...next.map(registerAccountTrack));
     p.tracks_has_more=false;
-    customPlaylist(id);
+    overlayRoot.querySelector('.playlist-tracks').innerHTML=p.tracks.map((trackId,i)=>trackRow(trackId,i)).join('');
+    play.disabled=false;
+    status.textContent='';
   }catch(error){
     if(epoch===state.authEpoch && overlay===state.overlay)status.textContent=error.message;
   }
@@ -1588,6 +1610,27 @@ function createPlaylist(form) {
     } finally { form.querySelector('button').disabled=false; }
   });
 }
+function deletePlaylist(button) {
+  const id=button.dataset.id;
+  const playlist=state.playlists.find(item=>item.id===id);
+  if(!playlist || !state.user || playlistBusy || library.loadingAccount)return;
+  if(!window.confirm(`Delete “${playlist.name}”?`))return;
+  changePlaylist(async epoch=>{
+    button.disabled=true;
+    try {
+      await favorites.request(`/playlists/${id}`,{method:'DELETE'});
+      if(epoch!==state.authEpoch)return;
+      state.playlists=state.playlists.filter(item=>item.id!==id);
+      updateSidebar();
+      refreshLibrary();
+      if(state.overlay?.type==='custom' && state.overlay.id===id){
+        closeOverlay(false);
+        const filter=content.querySelector('.library-filter[aria-pressed="true"]');
+        (filter || content).focus({preventScroll:true});
+      }
+    } finally { button.disabled=false; }
+  });
+}
 function importPlaylists() {
   if(!canImportPlaylists())return;
   const user=state.user;
@@ -1796,6 +1839,7 @@ const actions={
   'play-custom':el=>{const ids=state.playlists.find(p=>p.id===el.dataset.id)?.tracks || [];playWithRadio(ids[0],ids);},
   'add-current-custom':el=>addToCustom(el.dataset.id,state.current),
   'add-track-custom':el=>addToCustom(el.dataset.id,Number(el.dataset.track)),
+  'delete-playlist':deletePlaylist,
   'account-menu':toggleAccountMenu,
   settings:()=>{navigate('settings');content.focus({preventScroll:true});},
   login:startTelegramLogin,

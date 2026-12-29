@@ -33,8 +33,8 @@ api_grants() {
     printf 'GRANT SELECT, INSERT, UPDATE ON `%s`.users TO '\''%s'\''@'\''%s'\'';\n' "$db" "$api" "$1"
     for table in sessions oauth_states likes artist_follows playlists playlist_tracks listening_profiles; do
         case "$table" in
-            sessions|oauth_states) privileges='SELECT, INSERT, DELETE' ;;
-            playlists|playlist_tracks) privileges='SELECT, INSERT' ;;
+            sessions|oauth_states|playlists) privileges='SELECT, INSERT, DELETE' ;;
+            playlist_tracks) privileges='SELECT, INSERT' ;;
             *) privileges='SELECT, INSERT, UPDATE, DELETE' ;;
         esac
         printf 'GRANT %s ON `%s`.`%s` TO '\''%s'\''@'\''%s'\'';\n' "$privileges" "$db" "$table" "$api" "$1"

@@ -361,6 +361,20 @@ def test_playlists_are_ordered_idempotent_and_private(oidc):
     assert owner.put(playlist + '/tracks', json=first, headers={'X-CSRF-Token': ''}).status_code == 403
     assert TestClient(app.app).get(path).status_code == 401
 
+    assert TestClient(app.app).delete(playlist).status_code == 401
+    assert owner.delete(playlist, headers={'X-CSRF-Token': ''}).status_code == 403
+    assert other.delete(playlist).status_code == 204
+    assert owner.get(path).json()['items'] == [item]
+    assert other.put(playlist, json={'name': 'Other mix', 'tracks': [second]}).status_code == 204
+
+    assert owner.delete(playlist).status_code == 204
+    assert owner.delete(playlist).status_code == 204
+    assert owner.get(path).json() == {'items': []}
+    assert owner.get(playlist + '/tracks').status_code == 404
+    assert other.get(playlist + '/tracks').json()['items'][0]['video_id'] == second['video_id']
+    assert owner.put(playlist, json={'name': 'Fresh mix', 'tracks': []}).status_code == 204
+    assert owner.get(playlist + '/tracks').json()['items'] == []
+
 
 def test_on_repeat_merges_history_and_counts_distinct_listens(oidc):
     owner, _ = login(oidc)
