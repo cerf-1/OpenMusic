@@ -196,6 +196,57 @@ button.profile-avatar:hover, .user-profile:hover .profile-avatar { background: #
   #quick-search-input:not(:placeholder-shown) { padding-right: 39px; }
   #quick-search-form kbd { display: none; }
   #quick-search-clear { right: 17px; width: 30px; }
+
+  #home-radio .recent-tracks {
+    --track-art-size: clamp(48px, 14vw, 72px);
+    display: grid;
+    gap: 0 12px;
+    margin-inline: calc(-1 * var(--main-shell-gutter));
+    padding-inline: var(--main-shell-gutter);
+  }
+  #home-radio .recent-tracks:has(> .track-row:nth-child(5)) {
+    grid-auto-flow: column;
+    grid-template-columns: none;
+    grid-template-rows: repeat(4, auto);
+    grid-auto-columns: calc(100% - 12px);
+    overflow-x: auto;
+    scroll-padding-inline: var(--main-shell-gutter);
+    scroll-snap-type: x mandatory;
+    scrollbar-width: none;
+  }
+  #home-radio .recent-tracks > .track-row {
+    position: relative;
+    display: grid;
+    grid-template-columns: var(--track-art-size) minmax(0, 1fr) 42px;
+    min-height: 0;
+    padding: 6px 6px 6px 0;
+    gap: 0 clamp(10px, 4vw, 22px);
+  }
+  #home-radio .recent-tracks > .track-row:nth-child(4n + 1) { scroll-snap-align: start; }
+  #home-radio .recent-tracks .track-thumb {
+    width: var(--track-art-size);
+    height: var(--track-art-size);
+  }
+  #home-radio .recent-tracks .track-number,
+  #home-radio .recent-tracks .track-duration,
+  #home-radio .recent-tracks .track-row > [data-action="like"] { display: none; }
+  #home-radio .recent-tracks .track-number:has(.equalizer),
+  #home-radio .recent-tracks .track-row[aria-busy="true"] .track-number {
+    position: absolute;
+    grid-area: 1 / 1 / 2 / 2;
+    top: 50%;
+    left: 50%;
+    display: grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    background: var(--bg);
+    transform: translate(-50%, -50%);
+    pointer-events: none;
+  }
+  #home-radio .recent-tracks [data-action="track-menu"] { grid-area: 1 / 3; }
+  #home-radio .recent-tracks [data-action="track-menu"] svg { transform: rotate(90deg); }
 }
 
 @media (prefers-reduced-motion: reduce) {
