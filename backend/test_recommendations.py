@@ -232,3 +232,10 @@ def test_worker_timeout_returns_empty_items(monkeypatch):
     ))
     assert response.status_code == 200
     assert response.body == b'{"items":[]}'
+
+
+def test_discovery_worker_failure_is_distinct_from_an_empty_catalog(monkeypatch):
+    monkeypatch.setattr('app.run_resolve', lambda *args, **kwargs: ('error', ('RESOLVE_TIMEOUT', 'timeout')))
+    response = TestClient(app).post('/api/v1/discovery', json={'artists': [{'name': 'Unavailable artist'}], 'album_ids': []})
+    assert response.status_code == 200
+    assert response.json() == {'artists': [], 'albums': [], 'ok': False}

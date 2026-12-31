@@ -31,10 +31,11 @@ mariadb_root() {
 
 api_grants() {
     printf 'GRANT SELECT, INSERT, UPDATE ON `%s`.users TO '\''%s'\''@'\''%s'\'';\n' "$db" "$api" "$1"
-    for table in sessions oauth_states likes artist_follows playlists playlist_tracks listening_profiles; do
+    for table in sessions oauth_states likes artist_follows playlists playlist_tracks listening_profiles home_recommendations; do
         case "$table" in
             sessions|oauth_states|playlists) privileges='SELECT, INSERT, DELETE' ;;
             playlist_tracks) privileges='SELECT, INSERT' ;;
+            home_recommendations) privileges='SELECT, INSERT, UPDATE' ;;
             *) privileges='SELECT, INSERT, UPDATE, DELETE' ;;
         esac
         printf 'GRANT %s ON `%s`.`%s` TO '\''%s'\''@'\''%s'\'';\n' "$privileges" "$db" "$table" "$api" "$1"

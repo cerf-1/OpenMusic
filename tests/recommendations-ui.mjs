@@ -28,7 +28,10 @@ async function scenario(run, {recommend, discover, user=null, likes=[]}) {
   const page=await browser.newPage({viewport:{width:1440,height:900}});
   page.setDefaultTimeout(6000);
   const calls=[],discoveryCalls=[],errors=[];
-  const account={user,likes};
+  const account={user,likes,homeAge:0};
+  const homeCache=new Map();
+  let markHomeSaved;
+  const firstHomeSave=new Promise(resolve=>{markHomeSaved=resolve;});
   const listening=new Map();
   page.on('pageerror',error=>errors.push(error.message));
   await page.route('https://fonts.googleapis.com/**',route=>route.fulfill({contentType:'text/css',body:''}));
@@ -55,7 +58,20 @@ async function scenario(run, {recommend, discover, user=null, likes=[]}) {
     if(path.endsWith('/playlists'))return route.fulfill({json:{items:[
       {id:'eafc1000-403b-400a-8bae-97f38b32ac23',name:'My Mix',tracks:[manual,a]}
     ]}});
+    if(path.endsWith('/listening/home')){
+      assert.equal(request.headers()['x-csrf-token'],'test');
+      if(request.method()==='PUT'){
+        homeCache.set(account.user.id,request.postDataJSON());
+        account.homeAge=0;
+        markHomeSaved();
+        return route.fulfill({status:204});
+      }
+      const snapshot=homeCache.get(account.user.id);
+      return route.fulfill({contentType:'application/json',body:JSON.stringify(snapshot
+        ? {snapshot,age_ms:account.homeAge} : null)});
+    }
     if(path.endsWith('/listening')){
+      await account.homeInputs;
       let history=listening.get(account.user.id) || {};
       if(request.method()==='POST'){
         assert.equal(request.headers()['x-csrf-token'],'test');
@@ -66,7 +82,10 @@ async function scenario(run, {recommend, discover, user=null, likes=[]}) {
         .filter(entry=>entry.listens>=2).map(entry=>entry.track)}});
     }
     if(path.endsWith('/follows'))return route.fulfill({json:{items:[],has_more:false}});
-    if(path.endsWith('/likes'))return route.fulfill({json:{items:account.likes,has_more:false}});
+    if(path.endsWith('/likes')){
+      await account.homeInputs;
+      return route.fulfill({json:{items:account.likes,has_more:false}});
+    }
     if(path.includes('/likes/track/youtube/')){
       const id=path.split('/').at(-1);
       assert.equal(request.headers()['x-csrf-token'],'test');
@@ -123,13 +142,15 @@ async function scenario(run, {recommend, discover, user=null, likes=[]}) {
   )===JSON.stringify(titles),songs.map(song=>song.title));
   try {
     await page.goto(origin);
-    await run({page,account,calls,discoveryCalls,nav,quickPlay,nowPlaying,stopped,media,queue,repeat,openQueue,close,repeatButton,next,waitQueue});
+    await run({page,account,calls,discoveryCalls,firstHomeSave,nav,quickPlay,nowPlaying,stopped,media,queue,repeat,openQueue,close,repeatButton,next,waitQueue});
     assert.deepEqual(errors,[]);
   } finally {
     await page.close();
   }
 }
 const seed=(song,expanded=false)=>({video_id:song.video_id,...(expanded?{expanded}:{})});
+const homeSaved=page=>page.waitForResponse(response=>response.url().endsWith('/listening/home')
+  && response.request().method()==='PUT' && response.status()===204);
 
 try {
   const newRelease={id:'MPREb_new',title:'New Release',cover_link:x1.cover_link,tracks:[x1]};
@@ -137,7 +158,7 @@ try {
   let releaseTracks,releaseDiscovery;
   const delayedTracks=new Promise(resolve=>{releaseTracks=resolve;});
   const delayedDiscovery=new Promise(resolve=>{releaseDiscovery=resolve;});
-  await scenario(async ({page,calls,discoveryCalls,quickPlay,nowPlaying,close})=>{
+  await scenario(async ({page,account,calls,discoveryCalls,firstHomeSave,quickPlay,nowPlaying,close})=>{
     const snapshot=()=>page.locator('#home-radio').evaluate(home=>[
       [...home.querySelectorAll('#home-tracks .track-title')].map(el=>el.textContent),
       [...home.querySelectorAll('.artist-card strong')].map(el=>el.textContent),
@@ -147,17 +168,21 @@ try {
     const previous=[[r1.title],[r1.artist],[release.title]];
     assert.deepEqual(await snapshot(),previous);
     assert.equal(await page.locator('#home-tracks').getByRole('button',{name:'See all'}).count(),0);
+    await firstHomeSave;
+    let releaseInputs;
+    account.homeInputs=new Promise(resolve=>{releaseInputs=resolve;});
     await page.reload();
     await page.getByRole('button',{name:release.title,exact:true}).waitFor();
     assert.deepEqual(await snapshot(),previous);
-    assert.deepEqual(calls,[seed(b,true),seed(b,true)]);
-    assert.equal(discoveryCalls.length,2);
+    assert.deepEqual(calls,[seed(b,true)]);
+    assert.equal(discoveryCalls.length,1);
     assert.equal(await page.evaluate(()=>Object.keys(localStorage)
       .some(key=>key.startsWith('openmusic-home-recommendations:v1:account-'))),false);
     assert.equal(await page.locator('#home-radio [role=status]').count(),0);
+    releaseInputs();
     await page.getByRole('button',{name:release.title,exact:true}).click();
     await page.getByRole('dialog').getByRole('button',{name:r2.title,exact:true}).waitFor();
-    assert.equal(discoveryCalls.length,2);
+    assert.equal(discoveryCalls.length,1);
     await close();
     await quickPlay(a);
     await nowPlaying(a);
@@ -192,25 +217,87 @@ try {
     }
   });
 
+  let releaseExpiredTracks,releaseExpiredDiscovery;
+  const expiredTracks=new Promise(resolve=>{releaseExpiredTracks=resolve;});
+  const expiredDiscovery=new Promise(resolve=>{releaseExpiredDiscovery=resolve;});
+  let refreshed=false, failDiscovery=true;
+  await scenario(async ({page,account,calls,firstHomeSave})=>{
+    const previous=page.getByRole('button',{name:release.title,exact:true});
+    const next=page.getByRole('button',{name:newRelease.title,exact:true});
+    const statuses=page.locator('#home-radio [role=status]');
+    await previous.waitFor();
+    await firstHomeSave;
+    assert.deepEqual(calls,[seed(b,true)]);
+
+    refreshed=true;
+    account.homeAge=15*60_000+1;
+    const refreshing=page.waitForRequest('**/api/v1/recommendations');
+    await page.reload();
+    await refreshing;
+    await previous.waitFor();
+    assert.equal(await statuses.count(),0);
+    assert.equal(await page.locator('#home-tracks .track-title').textContent(),r1.title);
+    assert.equal(await page.locator('.artist-card strong').textContent(),r1.artist);
+
+    const discovery=page.waitForRequest('**/api/v1/discovery');
+    releaseExpiredTracks();
+    await discovery;
+    assert.equal(await previous.isVisible(),true);
+    assert.equal(await next.count(),0);
+    assert.equal(await statuses.count(),0);
+
+    const unavailable=page.waitForResponse('**/api/v1/discovery');
+    releaseExpiredDiscovery();
+    await unavailable;
+    assert.equal(await previous.isVisible(),true);
+    assert.equal(await next.count(),0);
+    failDiscovery=false;
+    const saved=homeSaved(page);
+    await page.reload();
+    await next.waitFor();
+    await saved;
+    assert.equal(await previous.count(),0);
+    assert.deepEqual(await page.locator('#home-tracks .track-title').allTextContents(),[x1.title]);
+    assert.deepEqual(await page.locator('.artist-card strong').allTextContents(),[x1.artist]);
+    assert.deepEqual(calls,[seed(b,true),seed(b,true),seed(b,true)]);
+    await page.reload();
+    await next.waitFor();
+    assert.deepEqual(calls,[seed(b,true),seed(b,true),seed(b,true)]);
+  },{
+    user:{id:5,name:'Listener with expired recommendations'},
+    likes:[{...b,source:'youtube',source_id:b.video_id}],
+    recommend:async ()=>{
+      if(!refreshed)return [sameArtist];
+      await expiredTracks;
+      return [newTrack];
+    },
+    discover:async ({artists,album_ids})=>{
+      if(album_ids.includes(release.id))return {artists,albums:[release]};
+      await expiredDiscovery;
+      return failDiscovery ? {artists:[],albums:[],ok:false} : {artists,albums:[newRelease]};
+    }
+  });
+
   const rotatingLikes=[a,b,manual,found].map(song=>({...song,source:'youtube',source_id:song.video_id}));
-  await scenario(async ({page,calls,discoveryCalls})=>{
+  await scenario(async ({page,calls,discoveryCalls,firstHomeSave})=>{
     const album=page.getByRole('button',{name:release.title,exact:true});
     await album.waitFor();
     const day=await page.evaluate(()=>Math.floor(Date.now()/86400000));
     const seedsForDay=n=>discoverySeeds(rotatingLikes,n).map(song=>seed(song,true));
     const before=seedsForDay(day);
     assert.deepEqual(calls,before);
+    await firstHomeSave;
     await page.reload();
     await album.waitFor();
-    assert.deepEqual(calls,[...before,...before]);
-    assert.equal(discoveryCalls.length,2);
+    assert.deepEqual(calls,before);
+    assert.equal(discoveryCalls.length,1);
 
     await page.clock.setFixedTime(new Date((day+1)*86400000+3600000));
     const refreshed=page.waitForResponse(response=>response.url().endsWith('/discovery'));
     await page.reload();
     await album.waitFor();
     await refreshed;
-    assert.deepEqual(calls.slice(before.length*2),seedsForDay(day+1));
+    assert.deepEqual(calls.slice(before.length),seedsForDay(day+1));
   },{user:{id:4,name:'Listener'},likes:rotatingLikes,recommend:()=>[sameArtist]});
 
   await scenario(async ({page,calls,discoveryCalls,quickPlay,nowPlaying,stopped,media})=>{

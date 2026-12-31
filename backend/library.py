@@ -19,10 +19,44 @@ TRACK_BATCH = 8
 MAX_PLAYLISTS = 100
 MAX_PLAYLIST_TRACKS = 500
 MAX_ACCOUNT_TRACKS = 5000
+HOME_CACHE_BYTES = 512 * 1024
 
 
 class Track(Metadata):
     video_id: str = Field(pattern=r'^[A-Za-z0-9_-]{11}$')
+
+
+class HomeRecommendations(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True)
+    key: str = Field(pattern=r'^[A-Za-z0-9_-]{11}(,[A-Za-z0-9_-]{11}){0,2}$')
+    seeds: list[dict] = Field(min_length=1, max_length=3)
+    items: list[dict] = Field(min_length=1, max_length=108)
+    artistCandidates: list[dict] = Field(max_length=12)
+    artists: list[dict] = Field(max_length=12)
+    albums: list[dict] = Field(max_length=8)
+
+
+@router.get('/listening/home')
+def read_home_recommendations(user=Depends(session)):
+    with database() as cursor:
+        cursor.execute('SELECT snapshot, saved_at_ms FROM home_recommendations WHERE user_id=%s', (user['id'],))
+        cached = cursor.fetchone()
+    if cached is None:
+        return None
+    return {'snapshot': json.loads(cached['snapshot']),
+            'age_ms': max(0, time.time_ns() // 1_000_000 - cached['saved_at_ms'])}
+
+
+@router.put('/listening/home', status_code=204)
+def save_home_recommendations(body: HomeRecommendations, user=Depends(mutation)):
+    snapshot = body.model_dump_json()
+    if len(snapshot.encode()) > HOME_CACHE_BYTES:
+        raise HTTPException(413, 'Recommendation snapshot is too large.')
+    with database() as cursor:
+        cursor.execute('INSERT INTO home_recommendations (user_id, snapshot, saved_at_ms) VALUES (%s,%s,%s) '
+                       'ON DUPLICATE KEY UPDATE snapshot=VALUES(snapshot), saved_at_ms=VALUES(saved_at_ms)',
+                       (user['id'], snapshot, time.time_ns() // 1_000_000))
+    return Response(status_code=204)
 
 
 class Playlist(BaseModel):

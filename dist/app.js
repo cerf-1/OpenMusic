@@ -3,7 +3,7 @@ import { artistBrowseId, artistCredits, artistKey, artistLabel, artistProfile } 
 import { API_BASE } from './config.js';
 import { FavoritesClient, favoriteIdentity, favoriteMetadata } from './favorites.js?v=6';
 import { createArtworkWave } from './artwork-wave.js?v=9';
-import { AudioEngine, searchTracks, recommendTracks, discoverMusic } from './stream.js?v=17';
+import { AudioEngine, searchTracks, recommendTracks, discoverMusic } from './stream.js?v=18';
 import { discoverySeeds, diversifyByArtist, heardArtists, interleave, rankListening, recordListening } from './recommendations.js';
 import { createFullscreenLayout } from './fullscreen.js?v=14';
 import { createPlayerMaterial } from './liquid-glass.js?v=3';
@@ -61,6 +61,9 @@ const accountTrackSnapshots = new Map();
 const placeholderArt = './assets/hero.png';
 let station = null, homeRadio = null, homeRadioRequest = null;
 const guestHistoryKey = 'openmusic-guest-listening:v1';
+const guestHomeRadioKey = 'openmusic-home-recommendations:v1:guest';
+const homeRadioTTL = 15 * 60_000;
+const homeRadioRetryDelay = 30_000;
 let listeningProfile = {history:readSaved(guestHistoryKey, {}, true)};
 let listeningAccount = null, listeningRequests = Promise.resolve();
 let playlistBusy = false;
@@ -217,7 +220,7 @@ function homeRepeatContent() {
       `<p class="search-meta">${empty}</p>`}`;
 }
 function showHomeTracks() {
-  return Boolean(state.user || homeRadio || homeRadioRequest);
+  return Boolean(homeRadio || homeRadioRequest || (state.user && listeningReady));
 }
 const homeTrackPreviewLimit=6;
 const homeTrackLimit=16;
@@ -252,7 +255,7 @@ function homeDiscoveryContent() {
     <div class="section-heading"><h2 id="home-albums-heading">Made for you</h2></div>
     <div class="album-grid">${[...albums.values()].map(albumCard).join('')}</div>
   </section>`:''}
-  ${!showHomeTracks() ? '<p class="search-empty-hint">Try searching for a song or artist.</p>' : ''}`;
+  ${!state.user && !showHomeTracks() ? '<p class="search-empty-hint">Try searching for a song or artist.</p>' : ''}`;
 }
 function artistCard(artist) {
   return `<button class="artist-card" data-action="open-artist" data-artist="${esc(artist.name)}" data-browse-id="${esc(artist.browse_id || '')}">
@@ -992,6 +995,7 @@ function selectListeningProfile(user) {
   if(id===listeningAccount)return;
   listeningAccount=id;
   listeningProfile=user ? {} : {history:readSaved(guestHistoryKey, {}, true)};
+  listeningReady=!user;
   listeningRequests=Promise.resolve();
   discoveryRotation=null;
   homeRadioRequest?.controller.abort();
@@ -1087,23 +1091,28 @@ function confirmRadioTrack(id) {
 async function loadHomeRadio() {
   if(state.view!=='home' || !listeningReady)return;
   const history=listeningProfile.history;
+  const guest=!state.user;
+  if(guest && !homeRadio && !homeRadioRequest){
+    const saved=readSaved(guestHomeRadioKey,null,true);
+    restoreHomeRadio(saved,saved?.savedAt);
+  }
+  if(homeRadio && homeRadio.history!==history){
+    homeRadio.history=history;
+    renderHomeRecommendations();
+  }
   const ranked=rankListening(history || {});
   const candidates=[...ranked.map(entry=>entry.track),...[...state.likes].map(id=>tracks[id])];
   if(!candidates.length){
-    if(homeRadio || homeRadioRequest){
-      homeRadioRequest?.controller.abort();
+    if(homeRadioRequest){
+      homeRadioRequest.controller.abort();
       homeRadioRequest=null;
-      homeRadio=null;
-      renderHomeRecommendations();
+      if(!homeRadio)renderHomeRecommendations();
     }
     return;
   }
-  const guest=!state.user;
-  const scope=guest ? 'guest' : 'account-'+state.user.id;
-  const cacheKey='openmusic-home-recommendations:v1:'+scope;
   const day=Math.floor(Date.now()/86400000);
   if(discoveryRotation?.day!==day){
-    const key='openmusic-discovery-rotation:'+scope;
+    const key='openmusic-discovery-rotation:guest';
     const saved=guest ? readSaved(key,0) : discoveryRotation;
     const value=saved?.value ?? saved;
     const rotation=Number.isSafeInteger(value) && value>=0 ? value : 0;
@@ -1113,23 +1122,10 @@ async function loadHomeRadio() {
   }
   const seeds=discoverySeeds(candidates,discoveryRotation.value);
   const key=seeds.map(track=>track.video_id).join(',');
-  if(!homeRadio && !homeRadioRequest){
-    const saved=guest ? readSaved(cacheKey,null,true) : null;
-    if(validHomeRadioCache(saved)){
-      homeRadio=buildHomeRadio(saved,history);
-      renderHomeRecommendations();
-    }
-  }
   if(homeRadioRequest?.key===key)return;
   homeRadioRequest?.controller.abort();
   homeRadioRequest=null;
-  if(homeRadio?.key===key){
-    if(homeRadio.history!==history){
-      homeRadio.history=history;
-      renderHomeRecommendations();
-    }
-    return;
-  }
+  if(homeRadio?.key===key && homeRadio.expiresAt>Date.now())return;
   const request={key,controller:new AbortController()};
   homeRadioRequest=request;
   if(!homeRadio)renderHomeRecommendations();
@@ -1139,45 +1135,63 @@ async function loadHomeRadio() {
     if(signal.aborted)return;
   }
   const items=[...new Map(interleave(batches).map(item=>[item.video_id,item])).values()];
-  if(!items.length && homeRadio){
-    // The recommendation endpoint also returns an empty list when upstream is unavailable.
-    homeRadioRequest=null;
-    return;
-  }
   const {artistCandidates,artists,albums,ok}=await loadHomeDiscovery(items,seeds,signal);
   if(signal.aborted || homeRadioRequest!==request)return;
-
-  const result={key,seeds,items,artistCandidates,artists,albums};
-  homeRadio=buildHomeRadio(result,listeningProfile.history);
-  if(guest && items.length && ok)writeSaved(cacheKey,result,true);
   homeRadioRequest=null;
+  const complete=items.length>0 && ok;
+  if(!complete && (homeRadio?.complete || homeRadio?.trackIds.length))return;
+
+  const snapshot={key,seeds:seeds.map(accountTrack),items,artistCandidates,artists,albums};
+  const savedAt=Date.now();
+  homeRadio=buildHomeRadio(snapshot,savedAt+(complete ? homeRadioTTL : homeRadioRetryDelay),complete);
+  if(complete){
+    if(guest)writeSaved(guestHomeRadioKey,{...snapshot,savedAt},true);
+    else void favorites.request('/listening/home',{method:'PUT',body:snapshot}).catch(()=>{});
+  }
   renderHomeRecommendations();
 }
+function restoreHomeRadio(snapshot, savedAt) {
+  if(homeRadio || !validHomeRadioCache(snapshot))return;
+  const expiresAt=Number.isFinite(savedAt) ? Math.min(savedAt,Date.now())+homeRadioTTL : 0;
+  homeRadio=buildHomeRadio(snapshot,expiresAt,true);
+  renderHomeRecommendations();
+}
+async function readAccountHomeRadio(epoch) {
+  const saved=await favorites.request('/listening/home').catch(()=>null);
+  if(epoch===state.authEpoch && saved)restoreHomeRadio(saved.snapshot,Date.now()-saved.age_ms);
+}
 function validHomeRadioCache(saved) {
-  const validTrack=item=>typeof item?.video_id==='string' && typeof item.title==='string';
-  const validArtist=item=>typeof item?.name==='string';
+  const validArtist=item=>typeof item?.name==='string' && (item.browse_id==null || typeof item.browse_id==='string');
+  const validCredits=credits=>credits==null || (Array.isArray(credits) && credits.every(validArtist));
+  const validTrack=item=>typeof item?.video_id==='string' && /^[A-Za-z0-9_-]{11}$/.test(item.video_id)
+    && typeof item.title==='string' && (item.album==null || typeof item.album.title==='string')
+    && (item.duration_seconds==null || Number.isFinite(item.duration_seconds))
+    && (item.artist==null || typeof item.artist==='string') && validCredits(item.artist_credits)
+    && (item.artists==null || (Array.isArray(item.artists) && item.artists.every(name=>typeof name==='string')));
   return typeof saved?.key==='string'
     && Array.isArray(saved.seeds) && saved.seeds.every(validTrack)
     && Array.isArray(saved.items) && saved.items.length>0 && saved.items.every(validTrack)
     && Array.isArray(saved.artistCandidates) && saved.artistCandidates.every(validArtist)
     && Array.isArray(saved.artists) && saved.artists.every(validArtist)
     && Array.isArray(saved.albums) && saved.albums.every(album=>typeof album?.id==='string'
-      && typeof album.title==='string' && Array.isArray(album.tracks) && album.tracks.every(validTrack));
+      && typeof album.title==='string' && validCredits(album.artist_credits)
+      && Array.isArray(album.tracks) && album.tracks.every(validTrack));
 }
-function buildHomeRadio({key,seeds,items,artistCandidates,artists,albums},history) {
+function buildHomeRadio({key,seeds,items,artistCandidates,artists,albums},expiresAt,complete) {
+  const register=state.user ? registerAccountTrack : registerTrack;
   const seedIds=new Set(seeds.map(track=>track.video_id));
-  const trackIds=items.map(registerTrack).filter(id=>!seedIds.has(tracks[id].video_id));
-  const radio={key,seeds,history,trackIds,artists:new Map(),albums:new Map()};
+  const trackIds=items.map(register).filter(id=>!seedIds.has(tracks[id].video_id));
+  const radio={key,seeds,history:listeningProfile.history,trackIds,expiresAt,complete,artists:new Map(),albums:new Map()};
   const byId=new Map(artists.map(artist=>[artist.browse_id,artist]));
   const byName=new Map(artists.map(artist=>[artistKey(artist.name),artist]));
   for(const credit of artistCandidates){
     const nameKey=artistKey(credit.name);
     const profile=credit.browse_id?byId.get(credit.browse_id):byName.get(nameKey);
     const artist=profile || credit;
-    radio.artists.set(artist.browse_id || nameKey,artist);
+    radio.artists.set(artist.browse_id || nameKey,{...artist,header_image:safeImage(artist.header_image)});
   }
   for(const {id,title,cover_link,artist_credits,tracks:albumTracks} of albums){
-    radio.albums.set(id,{id,title,cover:cover_link || placeholderArt,artist_credits,tracks:albumTracks.map(registerTrack)});
+    radio.albums.set(id,{id,title,cover:safeImage(cover_link) || placeholderArt,artist_credits,tracks:albumTracks.map(register)});
   }
   return radio;
 }
@@ -2534,8 +2548,16 @@ async function loadAccount() {
     state.user=user;state.authError='';selectListeningProfile(user);renderAccount();renderHomeRepeat();
     restorePlayback();
     renderHomeRecommendations();refreshLibrary();
-    const results=await Promise.allSettled([readFavorites(epoch),readSavedAlbums(epoch),readFollowedArtists(epoch),
-      readPlaylists(epoch),readListening(epoch,user)]);
+    const likes=readFavorites(epoch), listening=readListening(epoch,user);
+    void Promise.allSettled([likes,listening,homeRadio ? null : readAccountHomeRadio(epoch)]).then(()=>{
+      if(epoch!==state.authEpoch)return;
+      listeningReady=true;
+      renderHomeRepeat();
+      loadHomeRadio();
+      if(!homeRadio && !homeRadioRequest)renderHomeRecommendations();
+    });
+    const results=await Promise.allSettled([likes,readSavedAlbums(epoch),readFollowedArtists(epoch),
+      readPlaylists(epoch),listening]);
     if(epoch!==state.authEpoch)return;
     refreshFavoritesView();
     if(results.some(result=>result.status==='rejected')){
@@ -2549,6 +2571,11 @@ async function loadAccount() {
       restorePlayback();
     }else{
       state.authError=error.message;renderAccount();
+    }
+    if(!state.user && !listeningReady){
+      listeningReady=true;
+      renderHomeRepeat();
+      loadHomeRadio();
     }
   } finally {
     if(epoch===state.authEpoch){
@@ -2618,20 +2645,27 @@ window.addEventListener('storage',event=>{
   if(event.key===sessionSignal)syncAccount();
   if([legacyPlaylistKey,legacyPlaylistOwner].includes(event.key) && state.view==='settings')renderAccount();
 });
+function refreshVisibleHome() {
+  if(!document.hidden)loadHomeRadio();
+}
+window.addEventListener('focus',refreshVisibleHome);
 window.addEventListener('focus',checkSession);
 window.addEventListener('pageshow',event=>{
   if(!event.persisted)return;
   syncMediaSession();
   if(state.user)checkSession();
   else void loadAccount();
+  refreshVisibleHome();
 });
 window.addEventListener('online',checkSession);
+window.addEventListener('online',refreshVisibleHome);
 document.addEventListener('visibilitychange',checkSession);
-setInterval(checkSession,30_000);
+document.addEventListener('visibilitychange',refreshVisibleHome);
+setInterval(()=>{checkSession();refreshVisibleHome();},30_000);
 const loginReturn=new URL(location.href);
 if(loginReturn.searchParams.get('session')==='changed'){
   loginReturn.searchParams.delete('session');
   history.replaceState(history.state,'',loginReturn);
   notifySessionChange();
 }
-loadAccount().then(()=>{listeningReady=true;refreshLibrary();renderHomeRepeat();loadHomeRadio();});
+void loadAccount();

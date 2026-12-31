@@ -147,6 +147,32 @@ def test_liked_collaboration_keeps_each_credit(oidc):
     assert item['artist_credits'] == credits
 
 
+def test_home_recommendations_cache_persists_per_account(oidc):
+    first, _ = login(oidc)
+    other_device, _ = login(oidc)
+    second, _ = login(oidc, 'second-user')
+    path = '/api/v1/listening/home'
+    snapshot = {'key': 'abcdefghijk', 'seeds': [{'video_id': 'abcdefghijk', 'title': 'Seed'}],
+                'items': [{'video_id': 'lmnopqrstuv', 'title': 'Recommendation'}],
+                'artistCandidates': [], 'artists': [], 'albums': []}
+
+    assert TestClient(app.app).get(path).status_code == 401
+    assert first.get(path).json() is None
+    assert first.put(path, json=snapshot, headers={'X-CSRF-Token': 'wrong'}).status_code == 403
+    assert first.put(path, json=snapshot).status_code == 204
+    assert first.post('/api/v1/auth/logout').status_code == 204
+    assert first.get(path).status_code == 401
+    assert second.get(path).json() is None
+
+    saved = other_device.get(path)
+    assert saved.headers['cache-control'] == 'no-store'
+    assert saved.json()['snapshot'] == snapshot
+    assert saved.json()['age_ms'] >= 0
+    replacement = {**snapshot, 'items': [{'video_id': 'wxyz0123456', 'title': 'New recommendation'}]}
+    assert other_device.put(path, json=replacement).status_code == 204
+    assert other_device.get(path).json()['snapshot'] == replacement
+
+
 def test_forged_token_and_wrong_browser(oidc, monkeypatch):
     client = TestClient(app.app)
     params = begin(client)

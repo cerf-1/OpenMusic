@@ -39,7 +39,7 @@ export async function discoverMusic(artists, album_ids, signal) {
     return {
       artists:Array.isArray(data?.artists) ? data.artists : [],
       albums:Array.isArray(data?.albums) ? data.albums : [],
-      ok:Array.isArray(data?.artists) && Array.isArray(data?.albums)
+      ok:data?.ok!==false && Array.isArray(data?.artists) && Array.isArray(data?.albums)
     };
   } catch {
     // The radio queue is available while discovery is loading or unavailable.

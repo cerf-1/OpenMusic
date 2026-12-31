@@ -293,7 +293,7 @@ class ArtistCatalogRequest(ArtistRequest):
 @app.post('/api/v1/discovery')
 async def discovery_endpoint(body: DiscoveryRequest):
     return await cached_discovery_metadata(
-        timeout=12, empty={'artists': [], 'albums': []}, discovery_request=body.model_dump()
+        timeout=12, empty={'artists': [], 'albums': [], 'ok': False}, discovery_request=body.model_dump()
     )
 
 
