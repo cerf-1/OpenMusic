@@ -106,7 +106,7 @@ async function scenario(run, {recommend, discover, user=null, likes=[]}) {
     const input=page.locator('#quick-search-input');
     await input.fill('Tracks');
     await input.press('Enter');
-    await page.getByRole('button',{name:`Play ${song.title} by ${song.artist}`,exact:true}).click();
+    await page.locator('#quick-search-results').getByRole('button',{name:song.title,exact:true}).click();
   };
   const nowPlaying=song=>page.waitForFunction(title=>
     document.querySelector('#player-title').textContent===title && document.body.classList.contains('is-playing'),song.title);

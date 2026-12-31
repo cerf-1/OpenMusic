@@ -1,6 +1,7 @@
 // Optional browser regression: PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node tests/account-ui.mjs
 // Run against npm start or the backend. API responses below are mocks.
 import assert from 'node:assert/strict';
+import {fileURLToPath} from 'node:url';
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const browser = await chromium.launch({executablePath:process.env.CHROME_PATH || '/usr/bin/google-chrome',headless:true,args:['--no-sandbox']});
 const origin=process.env.UI_TEST_ORIGIN || 'http://127.0.0.1:4173';
@@ -14,7 +15,7 @@ try {
   const avatarUrl='https://cdn4.telesco.pe/file/test_listener.jpg';
   let avatarAvailable=false;
   await page.route(avatarUrl,route=>avatarAvailable
-    ? route.fulfill({path:new URL('../dist/assets/cover-coast.jpg',import.meta.url).pathname,contentType:'image/jpeg'})
+    ? route.fulfill({path:fileURLToPath(new URL('../dist/assets/cover-coast.jpg',import.meta.url)),contentType:'image/jpeg'})
     : route.fulfill({status:404}));
   const saved={track:[],album:[]};
   const json=(route,status,data)=>route.fulfill({status,contentType:'application/json',body:JSON.stringify(data)});
@@ -69,7 +70,7 @@ try {
     const input=page.getByRole('searchbox',{name:'Search music',exact:true});
     await input.fill('Search song');
     await input.press('Enter');
-    await page.getByRole('button',{name:'Play Search song by Artist',exact:true}).click();
+    await page.locator('#quick-search-results').getByRole('button',{name:'Search song',exact:true}).click();
     await page.waitForFunction(()=>document.querySelector('#player-title').textContent==='Search song');
   };
   const heart=page.locator('.player-like');

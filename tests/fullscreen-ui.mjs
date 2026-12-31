@@ -120,7 +120,34 @@ assert.notEqual(await page.locator('.fullscreen-menu').getAttribute('data-id'),'
 await checkMediaSession(second);
 await page.locator('#progress').fill('30');
 assert.deepEqual(await page.evaluate(()=>window.lastMediaPosition),{duration:180,position:30,playbackRate:1});
-await page.route('https://i.ytimg.com/**',route=>route.abort());
+// A 16:9 thumbnail with a square album between dark pillars, as on Android.
+const thumbnail=await page.evaluate(()=>{
+  const canvas=document.createElement('canvas');
+  canvas.width=320;canvas.height=180;
+  const context=canvas.getContext('2d');
+  context.fillRect(0,0,320,180);
+  context.fillStyle='white';
+  context.fillRect(70,0,180,180);
+  return canvas.toDataURL().split(',')[1];
+});
+await page.route('https://i.ytimg.com/**',route=>route.fulfill({
+  contentType:'image/png',body:Buffer.from(thumbnail,'base64'),headers:{'Access-Control-Allow-Origin':'*'}
+}));
+await page.locator('#player-art').dispatchEvent('error');
+await page.waitForFunction(()=>navigator.mediaSession.metadata.artwork[0].src.startsWith('data:image/jpeg'));
+const crop=await page.evaluate(async()=>{
+  const image=new Image();
+  image.src=navigator.mediaSession.metadata.artwork[0].src;
+  await image.decode();
+  const canvas=document.createElement('canvas');
+  canvas.width=image.width;canvas.height=image.height;
+  const context=canvas.getContext('2d');
+  context.drawImage(image,0,0);
+  const pixels=context.getImageData(0,90,180,1).data;
+  return [image.width,image.height,Math.min(...pixels)];
+});
+assert.deepEqual(crop,[180,180,255]);
+assert.match(await page.locator('.listening-art').getAttribute('src'),/mqdefault\.jpg$/);
 await page.locator('#player-art').dispatchEvent('error');
 await page.waitForFunction(()=>document.querySelector('.listening-art').src.endsWith('/assets/hero.png'));
 await checkMediaSession({...second,cover_link:'/assets/hero.png'});

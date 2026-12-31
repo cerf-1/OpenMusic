@@ -124,6 +124,40 @@ test('external pause and resume synchronize actual playback', async () => {
   assert.equal(paused,1); // Intentional pause is already handled by the caller.
 });
 
+test('resume reuses a fresh relay but resolves an expired one before seeking', async () => {
+  let requests=0;
+  globalThis.fetch=async()=>({ok:true,json:async()=>({audio_path:`/api/v1/audio/test_${++requests}`})});
+  const engine=new AudioEngine(()=>{},assert.fail);
+  const track={video_id:'VALID_ID_11'};
+  await engine.play(track,0);
+  engine.pause();
+  await engine.play(track,19);
+  assert.equal(requests,1);
+  engine.pause();
+  track.streamExpiresAt-=60*60_000;
+  engine.audio.currentTime=0;
+  await engine.play(track,42.5);
+  assert.equal(requests,2);
+  assert.equal(engine.audio.src,`${API_BASE}/api/v1/audio/test_2`);
+  assert.equal(engine.audio.currentTime,42.5);
+});
+
+test('a source error on pause waits for explicit Play and uses the saved position', async () => {
+  let requests=0;
+  globalThis.fetch=async()=>{requests++;return {ok:true,json:async()=>({stream_url:'new'})};};
+  const engine=new AudioEngine(()=>{},assert.fail);
+  const track={video_id:'VALID_ID_11',stream_url:'old'};
+  await engine.play(track,0);
+  engine.pause();
+  engine.audio.dispatchEvent(new Event('error'));
+  assert.equal(requests,0);
+  assert.equal(engine.isPlaying,false);
+  await engine.play(track,35);
+  assert.equal(requests,1);
+  assert.equal(engine.audio.src,'new');
+  assert.equal(engine.audio.currentTime,35);
+});
+
 test('a same-origin relay reports playback and track completion with a relative source', async () => {
   let playing=0, ended=0, source='', sourceWrites=0;
   const engine=new AudioEngine(()=>ended++,()=>{},()=>playing++);

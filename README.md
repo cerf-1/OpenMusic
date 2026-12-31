@@ -5,6 +5,17 @@
 сохраняет любимые треки, альбомы, плейлисты и историю прослушиваний в MariaDB.
 Лайк альбома независим от лайков его треков.
 
+## Возобновление после паузы
+
+Если Android выгрузит PWA, при следующем запуске плеер покажет последний
+трек на паузе. Нажмите Play, чтобы продолжить с сохранённой позиции.
+Видимость карточки на экране блокировки определяют браузер и Android.
+
+В `localStorage` браузера под ключом `openmusic:playback:v1` хранится одна
+запись с ID аккаунта (для гостя — `null`), метаданными трека и позицией.
+Очередь и временные ссылки на аудио в запись не входят. Плеер восстанавливает
+трек после проверки сессии и удаляет запись при выходе или смене аккаунта.
+
 ## Деплой на сервер
 
 [DEPLOY.md](DEPLOY.md) — требования, проверка сервера и установка одной командой,
@@ -248,6 +259,7 @@ Telegram-вход. Статус приёмки и оставшиеся ручн�
 # Сначала запустите npm start в другом терминале.
 npm install --prefix /tmp/openmusic-ui-test playwright@1.58.2
 PLAYWRIGHT_MODULE=/tmp/openmusic-ui-test/node_modules/playwright/index.mjs node tests/recommendations-ui.mjs
+PLAYWRIGHT_MODULE=/tmp/openmusic-ui-test/node_modules/playwright/index.mjs node tests/playback-ui.mjs
 ```
 
 По умолчанию тест использует `/usr/bin/google-chrome` и порт 4173.

@@ -3,7 +3,7 @@ import { artistBrowseId, artistCredits, artistKey, artistLabel, artistProfile } 
 import { API_BASE } from './config.js';
 import { FavoritesClient, favoriteIdentity, favoriteMetadata } from './favorites.js?v=6';
 import { createArtworkWave } from './artwork-wave.js?v=9';
-import { AudioEngine, searchTracks, recommendTracks, discoverMusic } from './stream.js?v=16';
+import { AudioEngine, searchTracks, recommendTracks, discoverMusic } from './stream.js?v=17';
 import { discoverySeeds, diversifyByArtist, heardArtists, interleave, rankListening, recordListening } from './recommendations.js';
 import { createFullscreenLayout } from './fullscreen.js?v=14';
 import { createPlayerMaterial } from './liquid-glass.js?v=3';
@@ -73,10 +73,13 @@ const engine = new AudioEngine(trackEnded, message => {
 }, () => {
   state.loading=false;state.playing=true;
   resumeListening();
+  savePlayback();
   updatePlayback();
 }, () => {
   sampleListening();
-  ++state.sessionPlay;state.position=engine.getCurrentTime();state.loading=false;state.playing=false;updatePlayback();
+  ++state.sessionPlay;state.position=engine.getCurrentTime();state.loading=false;state.playing=false;
+  savePlayback();
+  updatePlayback();
 });
 function readSaved(key, fallback, session=false) {
   try { return JSON.parse((session ? sessionStorage : localStorage).getItem(key)) ?? fallback; }
@@ -84,6 +87,36 @@ function readSaved(key, fallback, session=false) {
 }
 function writeSaved(key, value, session=false) {
   try { (session ? sessionStorage : localStorage).setItem(key,JSON.stringify(value)); } catch {}
+}
+const playbackKey='openmusic:playback:v1';
+function forgetPlayback() {
+  try { localStorage.removeItem(playbackKey); } catch {}
+}
+function savePlayback() {
+  const current=tracks[state.current];
+  if(!current || !Number.isFinite(state.position))return;
+  // Persist only the last track's display metadata. Audio URLs are short-lived.
+  const track=accountTrack(current);
+  if(!track)return;
+  track.cover=current.catalogCover || track.cover;
+  writeSaved(playbackKey,{owner:state.user?.id ?? null,track,album:current.album,position:state.position});
+}
+function restorePlayback() {
+  // A shared link or a selection made while /auth/me was pending takes priority.
+  if(state.current!==null){savePlayback();return;}
+  const saved=readSaved(playbackKey,null);
+  if(!saved)return;
+  if(saved.owner!==(state.user?.id ?? null))return forgetPlayback();
+  let track;
+  try { track=accountTrack(saved.track); } catch { return forgetPlayback(); }
+  if(!track || !Number.isFinite(saved.position) || saved.position<0)return forgetPlayback();
+  if(typeof saved.album==='string')track.album={title:saved.album.slice(0,300)};
+  const id=state.user ? registerAccountTrack(track) : registerTrack(track);
+  state.current=id;
+  state.position=track.duration_seconds && saved.position>=track.duration_seconds ? 0 : saved.position;
+  state.queue=[id];
+  state.queuePosition=0;
+  updatePlayback();
 }
 const preferencesKey='openmusic:preferences';
 const defaultVolume=.65;
@@ -670,13 +703,16 @@ function registerTrackData(item, personal) {
     accountTrackSnapshots.delete(item.video_id);
     if(track){tracks[track.id]=track;tracksByVideoId.set(item.video_id,track);}
   }
+  const cover=searchCover(safeImage(item.cover_link || item.cover));
   if(!track){
     track={id:oldId,video_id:item.video_id,title:item.title,artist:item.artist || '',
-      album:'YouTube',cover:searchCover(safeImage(item.cover_link || item.cover)) || `https://i.ytimg.com/vi/${encodeURIComponent(item.video_id)}/mqdefault.jpg`,
+      album:'YouTube',cover:cover || `https://i.ytimg.com/vi/${encodeURIComponent(item.video_id)}/mqdefault.jpg`,
       duration:item.duration_seconds || 0};
     tracks[oldId]=track;
     tracksByVideoId.set(item.video_id,track);
   }
+  // Keep the square catalog image even if the stream resolves to a video thumbnail.
+  if(cover && /[=-]w(\d+)-h\1(?:-|$)/.test(cover))track.catalogCover=cover;
   const credits=artistCredits(item);
   if(credits.length && (item.artist_credits?.length || item.artists?.length || item.artist_browse_id || !track.artist_credits?.length)){
     const previous=track.artist_credits || [];
@@ -833,10 +869,32 @@ function updateTrackRow(row) {
     number.innerHTML=current&&state.playing?'<span class="equalizer"><i></i><i></i><i></i></span>':number.dataset.number;
   }
 }
+let mediaCoverSource=null;
+function cropMediaThumbnail(session,metadata,src) {
+  const image=new Image();
+  image.crossOrigin='anonymous';
+  image.onload=()=>{
+    if(session.metadata!==metadata)return;
+    const {naturalWidth:width,naturalHeight:height}=image;
+    if(width<=height || !height)return;
+    // Match Fullscreen's square object-fit: cover. Music thumbnails often
+    // contain a square sleeve between two solid bars in a 16:9 video frame.
+    const size=Math.min(height,768);
+    const canvas=document.createElement('canvas');
+    canvas.width=canvas.height=size;
+    const context=canvas.getContext('2d');
+    if(!context)return;
+    context.drawImage(image,(width-height)/2,0,height,height,0,0,size,size);
+    metadata.artwork=[{src:canvas.toDataURL('image/jpeg',.92),sizes:`${size}x${size}`,type:'image/jpeg'}];
+  };
+  // On CORS or network failure the initial artwork stays in the session.
+  image.src=src;
+}
 function syncMediaMetadata(track) {
   const session=navigator.mediaSession;
   if(!session || !window.MediaMetadata)return;
   if(!track){
+    mediaCoverSource=null;
     session.metadata=null;
     return;
   }
@@ -845,8 +903,13 @@ function syncMediaMetadata(track) {
   const src=new URL(safeImage(track.cover) || placeholderArt,document.baseURI).href;
   // Resolving a stream or falling back from a broken cover can change the same track.
   const current=session.metadata;
-  if(current && current.title===title && current.artist===artist && current.album===album && current.artwork[0]?.src===src)return;
-  session.metadata=new MediaMetadata({title,artist,album,artwork:[{src}]});
+  if(current && current.title===title && current.artist===artist && current.album===album && mediaCoverSource===src)return;
+  mediaCoverSource=src;
+  const thumbnail=src.startsWith('https://i.ytimg.com/');
+  const initial=thumbnail && track.catalogCover || src;
+  const metadata=new MediaMetadata({title,artist,album,artwork:[{src:initial}]});
+  session.metadata=metadata;
+  if(thumbnail)cropMediaThumbnail(session,metadata,src);
 }
 function syncMediaPosition(position) {
   const session=navigator.mediaSession;
@@ -859,14 +922,17 @@ function syncMediaPosition(position) {
   }
   session.setPositionState({duration,position:Math.max(0,Math.min(position,duration)),playbackRate:1});
 }
+function syncMediaSession() {
+  if(!navigator.mediaSession)return;
+  const t=tracks[state.current];
+  syncMediaMetadata(t);
+  navigator.mediaSession.playbackState=!t?'none':state.playing?'playing':'paused';
+  syncMediaPosition(state.playing?engine.getCurrentTime():state.position);
+}
 function updatePlayback() {
   miniWave?.wake();coverWave?.wake();syncFullscreen();syncAlbumPlayback();syncArtistPlayback();
   const t=tracks[state.current];
-  if(navigator.mediaSession){
-    syncMediaMetadata(t);
-    navigator.mediaSession.playbackState=!t?'none':state.playing?'playing':'paused';
-    syncMediaPosition(state.playing?engine.getCurrentTime():state.position);
-  }
+  syncMediaSession();
   document.querySelectorAll('.player [data-action=fullscreen], .player [data-action=like-current], .player [data-action=toggle-play], .player [data-action=player-track-options]').forEach(el=>el.disabled=!t);
   document.querySelector('#player-art').src=t?.cover || placeholderArt;
   document.querySelector('#player-title').textContent=t?.title || 'No track selected';
@@ -1273,8 +1339,10 @@ async function togglePlay() {
   sampleListening();
   if(state.playing || state.loading){
     ++state.sessionPlay;if(!state.loading)state.position=engine.getCurrentTime();engine.pause();state.loading=false;state.playing=false;
+    savePlayback();
   } else {
     const request=++state.sessionPlay;
+    if(!station && preferences.autoplay)startStation(state.current);
     state.loading=true;updatePlayback();
     try {await engine.play(tracks[state.current],engine.audio.ended?0:state.position);if(request!==state.sessionPlay)return;state.playing=engine.isPlaying;if(state.playing && !activeListen)resumeListening();}
     catch {state.playing=false;}
@@ -1288,6 +1356,7 @@ function seek(seconds) {
   sampleListening();
   state.position = Math.max(0, Math.min(seconds, duration - .05));
   engine.seek(state.position);
+  savePlayback();
   syncMediaPosition(state.position);
   if(activeListen){
     activeListen.position=engine.getCurrentTime();
@@ -1342,7 +1411,10 @@ function nextTrack(direction=1, automatic=false, {restartCurrent=true}={}) {
     state.playing=false;
     state.loading=false;
   }
-  if(automatic)state.position=tracks[state.current].duration || 0;
+  if(automatic){
+    state.position=tracks[state.current].duration || 0;
+    savePlayback();
+  }
   updatePlayback();
 }
 function enqueue(ids, first=false) {
@@ -2166,7 +2238,27 @@ content.addEventListener('change',event=>{
 document.addEventListener('submit',event=>{if(event.target.id!=='playlist-form')return;event.preventDefault();createPlaylist(event.target);});
 document.addEventListener('keydown',event=>{if(event.key==='Escape'){const menu=content.querySelector('.settings-mode-menu[open]');if(menu){menu.open=false;menu.querySelector('summary').focus();return;}}if(shareDialog.open||handleAccountMenuKey(event))return;const editable=['INPUT','TEXTAREA','SELECT'].includes(event.target.tagName);if(event.key==='Escape'){if(closeRowTrackOptions(true)){event.preventDefault();return;}if(!playerTrackOptions.hidden){setPlayerTrackOptions(false,true);event.preventDefault();return;}if(closeFullscreenTrackOptions(true)){event.preventDefault();return;}if(!quickPanel.hidden || quickForm.contains(event.target)){event.preventDefault();closeQuickSearch(true);return;}if(state.overlay)closeOverlay();else if(state.view==='artist')backFromArtist();}if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='k'){if(!state.overlay){event.preventDefault();openQuickSearch();}return;}if(event.code==='Space'&&!editable&&!['BUTTON','A'].includes(event.target.tagName)){event.preventDefault();togglePlay();}if(event.altKey&&!editable&&event.key==='ArrowRight'){event.preventDefault();nextTrack();}if(event.altKey&&!editable&&event.key==='ArrowLeft'){event.preventDefault();nextTrack(-1);}if(event.key==='Tab'&&state.overlay){const scope=state.overlay.type==='fullscreen'?document:overlayRoot;const els=[...scope.querySelectorAll(state.overlay.type==='fullscreen'?'.listening-room button,.listening-room input,.listening-room a,.player button,.player input,.player a':'button,input,a,[tabindex="0"]')].filter(el=>!el.disabled&&el.getClientRects().length&&getComputedStyle(el).visibility!=='hidden');if(!els.length)return;const first=els[0],last=els[els.length-1];if(event.shiftKey&&document.activeElement===first){event.preventDefault();last.focus();}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first.focus();}}});
 setInterval(()=>{if(state.playing){sampleListening();state.position=engine.getCurrentTime();updatePosition();}},250);
-window.addEventListener('pagehide',()=>{sampleListening();++state.sessionPlay;state.loading=false;if(state.playing)state.position=engine.getCurrentTime();engine.pause();state.playing=false;finishScrub();updatePlayback();});
+function checkpointPlayback() {
+  if(!state.playing)return;
+  state.position=engine.getCurrentTime();
+  savePlayback();
+}
+setInterval(checkpointPlayback,10_000);
+document.addEventListener('visibilitychange',()=>{
+  if(document.hidden)checkpointPlayback();
+  else syncMediaSession();
+});
+document.addEventListener('freeze',checkpointPlayback);
+window.addEventListener('pagehide',()=>{
+  sampleListening();
+  checkpointPlayback();
+  ++state.sessionPlay;
+  state.loading=false;
+  engine.pause();
+  state.playing=false;
+  finishScrub();
+  updatePlayback();
+});
 applyVisualEffects();
 miniWave=createArtworkWave(document.querySelector('.mini-art-wave'),()=>({playing:state.playing,analyser:engine.getAnalyser(),track:state.current,volume:state.volume}));
 const initialTrack=sharedTrackTarget();
@@ -2207,6 +2299,7 @@ document.addEventListener('error', event => {
   if (!track?.video_id) return;
   const fallback=`https://i.ytimg.com/vi/${encodeURIComponent(track.video_id)}/mqdefault.jpg`;
   if(image.src.endsWith('/assets/hero.png'))return;
+  if(image.src===track.catalogCover)delete track.catalogCover;
   track.cover=image.src===fallback?placeholderArt:fallback;
   image.src=track.cover;
   document.querySelectorAll(`.track-row[data-track="${track.id}"] img`).forEach(img=>{
@@ -2240,6 +2333,7 @@ function notifySessionChange() {
 }
 function clearAccount() {
   const hadAccount=!!state.user;
+  if(hadAccount && readSaved(playbackKey,null)?.owner===state.user.id)forgetPlayback();
   ++state.authEpoch;
   favorites.reset();
   playlistBusy=false;
@@ -2279,14 +2373,19 @@ function syncAccount() {
   void loadAccount();
 }
 async function checkSession() {
-  if(sessionCheck || document.hidden || !state.user)return;
+  if(sessionCheck || document.hidden)return;
+  if(!state.user){
+    if(state.authError)await loadAccount();
+    return;
+  }
   sessionCheck=true;
   const epoch=state.authEpoch;
   try {
     const {user,csrf_token}=await favorites.probeSession();
     if(epoch===state.authEpoch && (user.id!==state.user?.id || csrf_token!==favorites.csrf))syncAccount();
-  } catch {
-    if(epoch===state.authEpoch)clearAccount();
+  } catch(error) {
+    // Android may restore the page before the network is available.
+    if(epoch===state.authEpoch && error.status===401)clearAccount();
   } finally {sessionCheck=false;}
 }
 function renderAccount() {
@@ -2433,6 +2532,7 @@ async function loadAccount() {
     }
     favorites.csrf=csrf_token;
     state.user=user;state.authError='';selectListeningProfile(user);renderAccount();renderHomeRepeat();
+    restorePlayback();
     renderHomeRecommendations();refreshLibrary();
     const results=await Promise.allSettled([readFavorites(epoch),readSavedAlbums(epoch),readFollowedArtists(epoch),
       readPlaylists(epoch),readListening(epoch,user)]);
@@ -2444,8 +2544,12 @@ async function loadAccount() {
     }
   } catch(error) {
     if(epoch!==state.authEpoch)return;
-    clearAccount();
-    if(error.status!==401){state.authError=error.message;renderAccount();}
+    if(error.status===401){
+      clearAccount();
+      restorePlayback();
+    }else{
+      state.authError=error.message;renderAccount();
+    }
   } finally {
     if(epoch===state.authEpoch){
       state.favoritesBusy=false;library.loadingAccount=false;refreshLibrary();refreshFavoriteButtons();
@@ -2515,7 +2619,13 @@ window.addEventListener('storage',event=>{
   if([legacyPlaylistKey,legacyPlaylistOwner].includes(event.key) && state.view==='settings')renderAccount();
 });
 window.addEventListener('focus',checkSession);
-window.addEventListener('pageshow',event=>{if(event.persisted)syncAccount();});
+window.addEventListener('pageshow',event=>{
+  if(!event.persisted)return;
+  syncMediaSession();
+  if(state.user)checkSession();
+  else void loadAccount();
+});
+window.addEventListener('online',checkSession);
 document.addEventListener('visibilitychange',checkSession);
 setInterval(checkSession,30_000);
 const loginReturn=new URL(location.href);

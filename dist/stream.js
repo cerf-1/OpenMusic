@@ -52,6 +52,13 @@ function audioSource(audio) {
   return audio.getAttribute?.('src') ?? audio.src;
 }
 
+function setStream(track, data) {
+  track.audio_path=typeof data.audio_path==='string' && /^\/api\/v1\/audio\/[A-Za-z0-9_-]+$/.test(data.audio_path) ? data.audio_path : null;
+  track.stream_url=track.audio_path ? `${API_BASE}${track.audio_path}` : data.stream_url;
+  // Relay handles last one hour (backend/audio_relay.py). Allow for network delay.
+  track.streamExpiresAt=track.audio_path ? Date.now()+59*60_000 : Infinity;
+}
+
 export class AudioEngine {
   constructor(onEnded, onError, onPlaying = () => {}, onPaused = () => {}) {
     this.audio = new Audio();
@@ -118,22 +125,24 @@ export class AudioEngine {
     if (this.track !== track) {
       this.desiredPlaying = false;
       this.audio.pause();
-      this.track = track; this.refreshed = false;
+      this.track = track;
     }
+    this.refreshed = false;
     this.desiredPlaying = true;
     const generation=this.generation;
     await this.prepare(track);
     if(generation!==this.generation || this.track!==track)return;
     if(!this.desiredPlaying)return;
     this._initializeStreamAnalysis(track);
-    if(audioSource(this.audio)!==track.stream_url)this.audio.src=track.stream_url;
-    if (Number.isFinite(position) && (this.audio.ended || Math.abs(this.audio.currentTime-position) > 1)) {
+    const newSource=audioSource(this.audio)!==track.stream_url || this.audio.error;
+    if(newSource)this.audio.src=track.stream_url;
+    if (Number.isFinite(position) && (newSource || this.audio.ended || Math.abs(this.audio.currentTime-position) > 1)) {
       try { this.audio.currentTime = position; } catch {}
     }
     return this.audio.play();
   }
   async prepare(track) {
-    if (!track.video_id || track.stream_url) return track;
+    if (!track.video_id || (track.stream_url && (track.streamExpiresAt ?? Infinity)>Date.now())) return track;
     let pending=this.pending.get(track.video_id);
     if (!pending) {
       pending=resolveTrack({video_id:track.video_id});
@@ -141,8 +150,7 @@ export class AudioEngine {
       pending.finally(()=>{if(this.pending.get(track.video_id)===pending)this.pending.delete(track.video_id);}).catch(()=>{});
     }
     const data=await pending;
-    track.audio_path=typeof data.audio_path==='string' && /^\/api\/v1\/audio\/[A-Za-z0-9_-]+$/.test(data.audio_path) ? data.audio_path : null;
-    track.stream_url=track.audio_path ? `${API_BASE}${track.audio_path}` : data.stream_url;
+    setStream(track,data);
     if(data.duration_seconds>0)track.duration=data.duration_seconds;
     if(data.cover_link)track.cover=data.cover_link;
     if(data.artist && !track.artist)track.artist=data.artist;
@@ -165,17 +173,19 @@ export class AudioEngine {
     if (this._analysisAudio) this._analysisAudio.muted = muted;
   }
   setVolume(value) { this._directAudio.volume = value;if(this._analysisAudio)this._analysisAudio.volume=value; }
-  getCurrentTime() { return this.track?.video_id ? this.audio.currentTime || 0 : this.demo.getCurrentTime(); }
+  getCurrentTime() { return this.track?.video_id ? this.audio.currentTime || 0 : 0; }
   async refresh() {
-    if (!this.track?.video_id) return;
+    if (!this.track?.video_id || audioSource(this.audio)!==this.track.stream_url) return;
+    // A suspended player can lose its source. Resolve on Play, without touching the paused timeline.
+    this.track.streamExpiresAt=0;
+    if (!this.desiredPlaying) return;
     if (this.refreshed) { this.desiredPlaying = false; this.onError('Audio could not be loaded. Please search again.'); return; }
     this.refreshed = true;
     const track = this.track, generation = this.generation, position = this.getCurrentTime();
     try {
       const result = await resolveTrack({video_id:track.video_id});
       if (generation !== this.generation || this.track !== track) return;
-      track.audio_path=typeof result.audio_path==='string' && /^\/api\/v1\/audio\/[A-Za-z0-9_-]+$/.test(result.audio_path) ? result.audio_path : null;
-      track.stream_url = track.audio_path ? `${API_BASE}${track.audio_path}` : result.stream_url;
+      setStream(track,result);
       this._initializeStreamAnalysis(track);
       this.audio.src = track.stream_url;
       this.audio.addEventListener('loadedmetadata', async () => {
