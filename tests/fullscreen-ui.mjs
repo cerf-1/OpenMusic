@@ -8,7 +8,22 @@ const page=await browser.newPage({viewport:{width:1440,height:1000}});
 const playlist={id:'eafc1000-403b-400a-8bae-97f38b32ac23',name:'Test playlist',tracks:[]};
 const errors=[];page.on('pageerror',e=>errors.push(e.message));
 const first={video_id:'Abcdefghijk',title:`First song ${'LongTitle'.repeat(12)}`,artist:'First Artist '.repeat(12).trim(),duration_seconds:180,cover_link:'/assets/hero.png'};
-const second={...first,video_id:'Lmnopqrstuv',title:'Second song',artist:'Second Artist'};
+const second={...first,video_id:'Lmnopqrstuv',title:'Second song',artist:'Second Artist',album:{title:'Second album'},cover_link:'/assets/cover-night.jpg'};
+await page.addInitScript(()=>{
+  const session=navigator.mediaSession;
+  const setPosition=session.setPositionState.bind(session);
+  session.setPositionState=state=>{
+    setPosition(state);
+    window.lastMediaPosition=state;
+  };
+});
+const checkMediaSession=async track=>{
+  const metadata=await page.evaluate(()=>{
+    const {title,artist,album,artwork}=navigator.mediaSession.metadata;
+    return {title,artist,album,cover:new URL(artwork[0].src).pathname,fullscreen:document.querySelector('.listening-art').src===artwork[0].src};
+  });
+  assert.deepEqual(metadata,{title:track.title,artist:track.artist,album:track.album?.title || '',cover:track.cover_link,fullscreen:true});
+};
 await page.route('**/api/v1/**',route=>{
   const path=new URL(route.request().url()).pathname;
   if(path.endsWith('/auth/me'))return route.fulfill({json:{user:{id:1,name:'Listener'},csrf_token:'test'}});
@@ -34,6 +49,7 @@ await page.locator('#quick-search-results .quick-search-play').click();
 await recommendations;
 await page.locator('.mini-art-button').click();
 await page.locator('.listening-room').waitFor();
+await checkMediaSession(first);
 const particles=page.locator('.fullscreen-particles');
 await page.waitForFunction(()=>document.querySelector('.fullscreen-particles')?.width>300);
 const checkMetadataOverflow=()=>page.evaluate(()=>{
@@ -51,7 +67,11 @@ const desktop=await metrics();
 if(process.env.UI_SCREENSHOT_DIR)await page.screenshot({path:`${process.env.UI_SCREENSHOT_DIR}/fullscreen-desktop.png`});
 for(const [width,height] of [[390,844],[320,568],[430,932],[720,540]]){
  await page.setViewportSize({width,height});
- await page.waitForTimeout(100);
+ await page.locator('.listening-controls .transport').waitFor();
+ await page.waitForFunction(()=>{
+   const room=document.querySelector('.listening-room');
+   return room.scrollHeight===room.clientHeight;
+ },null,{timeout:3000});
  assert.deepEqual(await checkMetadataOverflow(),{truncated:true,verticalOverflow:false});
  assert.deepEqual(await metrics(),desktop);
  const geometry=await page.evaluate(()=>{
@@ -97,7 +117,13 @@ await page.locator('.listening-controls [data-action=next]').click();
 await page.waitForFunction(title=>document.querySelector('#full-title').textContent!==title,previousTitle);
 assert.equal(await page.locator('#full-title').textContent(),await page.locator('#player-title').textContent());
 assert.notEqual(await page.locator('.fullscreen-menu').getAttribute('data-id'),'0');
+await checkMediaSession(second);
 await page.locator('#progress').fill('30');
+assert.deepEqual(await page.evaluate(()=>window.lastMediaPosition),{duration:180,position:30,playbackRate:1});
+await page.route('https://i.ytimg.com/**',route=>route.abort());
+await page.locator('#player-art').dispatchEvent('error');
+await page.waitForFunction(()=>document.querySelector('.listening-art').src.endsWith('/assets/hero.png'));
+await checkMediaSession({...second,cover_link:'/assets/hero.png'});
 await page.locator('.fullscreen-back').click();
 assert.equal(await particles.count(),0);
 assert.equal(await page.locator('.player .playback').count(),1);

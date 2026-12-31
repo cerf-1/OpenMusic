@@ -833,7 +833,69 @@ function updateTrackRow(row) {
     number.innerHTML=current&&state.playing?'<span class="equalizer"><i></i><i></i><i></i></span>':number.dataset.number;
   }
 }
-function updatePlayback() { miniWave?.wake();coverWave?.wake();syncFullscreen(); syncAlbumPlayback(); if('mediaSession' in navigator)navigator.mediaSession.playbackState=state.playing?'playing':'paused'; syncArtistPlayback(); const t=tracks[state.current];document.querySelectorAll('.player [data-action=fullscreen], .player [data-action=like-current], .player [data-action=toggle-play], .player [data-action=player-track-options]').forEach(el=>el.disabled=!t);document.querySelector('#player-art').src=t?.cover || placeholderArt;document.querySelector('#player-title').textContent=t?.title || 'No track selected';updateArtistLinks(document.querySelector('#player-artist'),t);document.querySelector('#duration').textContent=t?.duration>0?formatTime(t.duration):'—:—';document.querySelectorAll('[data-action="toggle-play"]').forEach(el=>{if(el.classList.contains('main-play'))el.dataset.playing=String(state.playing);else el.innerHTML=icon(state.playing?'pause':'play');el.setAttribute('aria-busy',String(state.loading));el.setAttribute('aria-label',state.loading?'Cancel loading':state.playing?'Pause':'Play');});document.querySelectorAll('[data-action="shuffle"]').forEach(el=>{el.classList.toggle('active',state.shuffle);el.setAttribute('aria-pressed',String(state.shuffle));});document.querySelectorAll('[data-action="repeat"]').forEach(el=>{el.classList.toggle('active',state.repeat);el.setAttribute('aria-pressed',String(state.repeat));});document.querySelectorAll('[data-action="like-current"]').forEach(el=>{el.classList.toggle('liked',state.likes.has(state.current));el.setAttribute('aria-pressed',String(state.likes.has(state.current)));el.setAttribute('aria-label',state.likes.has(state.current)?'Remove current track from Liked Songs':'Add current track to Liked Songs');});document.body.classList.toggle('is-playing',state.playing);document.querySelectorAll('.track-row').forEach(updateTrackRow);refreshFavoriteButtons();updatePosition(); }
+function syncMediaMetadata(track) {
+  const session=navigator.mediaSession;
+  if(!session || !window.MediaMetadata)return;
+  if(!track){
+    session.metadata=null;
+    return;
+  }
+  const title=track.title, artist=artistLabel(track);
+  const album=track.album==='YouTube'?'':track.album || '';
+  const src=new URL(safeImage(track.cover) || placeholderArt,document.baseURI).href;
+  // Resolving a stream or falling back from a broken cover can change the same track.
+  const current=session.metadata;
+  if(current && current.title===title && current.artist===artist && current.album===album && current.artwork[0]?.src===src)return;
+  session.metadata=new MediaMetadata({title,artist,album,artwork:[{src}]});
+}
+function syncMediaPosition(position) {
+  const session=navigator.mediaSession;
+  if(!session?.setPositionState)return;
+  const duration=tracks[state.current]?.duration;
+  // The system advances the clock between playback changes and committed seeks.
+  if(!Number.isFinite(duration) || duration<=0 || !Number.isFinite(position)){
+    session.setPositionState();
+    return;
+  }
+  session.setPositionState({duration,position:Math.max(0,Math.min(position,duration)),playbackRate:1});
+}
+function updatePlayback() {
+  miniWave?.wake();coverWave?.wake();syncFullscreen();syncAlbumPlayback();syncArtistPlayback();
+  const t=tracks[state.current];
+  if(navigator.mediaSession){
+    syncMediaMetadata(t);
+    navigator.mediaSession.playbackState=!t?'none':state.playing?'playing':'paused';
+    syncMediaPosition(state.playing?engine.getCurrentTime():state.position);
+  }
+  document.querySelectorAll('.player [data-action=fullscreen], .player [data-action=like-current], .player [data-action=toggle-play], .player [data-action=player-track-options]').forEach(el=>el.disabled=!t);
+  document.querySelector('#player-art').src=t?.cover || placeholderArt;
+  document.querySelector('#player-title').textContent=t?.title || 'No track selected';
+  updateArtistLinks(document.querySelector('#player-artist'),t);
+  document.querySelector('#duration').textContent=t?.duration>0?formatTime(t.duration):'—:—';
+  document.querySelectorAll('[data-action="toggle-play"]').forEach(el=>{
+    if(el.classList.contains('main-play'))el.dataset.playing=String(state.playing);
+    else el.innerHTML=icon(state.playing?'pause':'play');
+    el.setAttribute('aria-busy',String(state.loading));
+    el.setAttribute('aria-label',state.loading?'Cancel loading':state.playing?'Pause':'Play');
+  });
+  document.querySelectorAll('[data-action="shuffle"]').forEach(el=>{
+    el.classList.toggle('active',state.shuffle);
+    el.setAttribute('aria-pressed',String(state.shuffle));
+  });
+  document.querySelectorAll('[data-action="repeat"]').forEach(el=>{
+    el.classList.toggle('active',state.repeat);
+    el.setAttribute('aria-pressed',String(state.repeat));
+  });
+  document.querySelectorAll('[data-action="like-current"]').forEach(el=>{
+    el.classList.toggle('liked',state.likes.has(state.current));
+    el.setAttribute('aria-pressed',String(state.likes.has(state.current)));
+    el.setAttribute('aria-label',state.likes.has(state.current)?'Remove current track from Liked Songs':'Add current track to Liked Songs');
+  });
+  document.body.classList.toggle('is-playing',state.playing);
+  document.querySelectorAll('.track-row').forEach(updateTrackRow);
+  refreshFavoriteButtons();
+  updatePosition();
+}
 function updatePosition() {
   const duration=tracks[state.current]?.duration || 0;
   const preview=scrub?.track===state.current ? scrub.position : null;
@@ -1226,6 +1288,7 @@ function seek(seconds) {
   sampleListening();
   state.position = Math.max(0, Math.min(seconds, duration - .05));
   engine.seek(state.position);
+  syncMediaPosition(state.position);
   if(activeListen){
     activeListen.position=engine.getCurrentTime();
     activeListen.sampledAt=performance.now();
@@ -2149,7 +2212,11 @@ document.addEventListener('error', event => {
   document.querySelectorAll(`.track-row[data-track="${track.id}"] img`).forEach(img=>{
     if(img.getAttribute('src')!==track.cover)img.src=track.cover;
   });
-  if(state.current===track.id){document.querySelector('#player-art').src=track.cover;syncFullscreen();}
+  if(state.current===track.id){
+    document.querySelector('#player-art').src=track.cover;
+    syncFullscreen();
+    syncMediaMetadata(track);
+  }
 }, true);
 
 // Account state never comes from localStorage. Each async read is scoped to a login epoch.
